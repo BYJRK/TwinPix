@@ -1,0 +1,874 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia.Media.Imaging;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using TwinPix.Models;
+using TwinPix.Services;
+
+namespace TwinPix.ViewModels;
+
+public sealed partial class MainViewModel : ObservableObject
+{
+    private const int MaxInlineChipCandidates = 32;
+
+    private readonly DuplicateScannerService _scanner = new();
+    private readonly HashSet<string> _sourcePathSet;
+    private int _folderSourceCount;
+    private int _fileSourceCount;
+    private CancellationTokenSource? _scanCts;
+    private CancellationTokenSource? _previewCts;
+    private IReadOnlyList<DuplicateGroupViewModel>? _pendingRecycleScopeGroups;
+
+    public MainViewModel()
+    {
+        StringComparer pathComparer = OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase
+            : StringComparer.Ordinal;
+
+        _sourcePathSet = new HashSet<string>(pathComparer);
+        Sources = new ObservableCollection<ScanSourceItemViewModel>();
+        InlineSources = new ObservableCollection<ScanSourceItemViewModel>();
+        DuplicateGroups = new ObservableCollection<DuplicateGroupViewModel>();
+
+        SelectedAlgorithm = AlgorithmOption.All[0]; // 默认 PHash (2D-DCT)
+        SimilarityThreshold = SelectedAlgorithm.RecommendedThresholdPercent; // 默认 92%
+        SelectedKeepStrategy = KeepStrategyOption.All[0]; // 默认分辨率最高优先
+
+        UpdateTotals();
+    }
+
+    public ThumbnailLoaderService ThumbnailLoader { get; } = new();
+
+    public ObservableCollection<ScanSourceItemViewModel> Sources { get; }
+
+    public ObservableCollection<ScanSourceItemViewModel> InlineSources { get; }
+
+    public ObservableCollection<DuplicateGroupViewModel> DuplicateGroups { get; }
+
+    public IReadOnlyList<AlgorithmOption> Algorithms => AlgorithmOption.All;
+
+    public IReadOnlyList<KeepStrategyOption> KeepStrategies => KeepStrategyOption.All;
+
+    [ObservableProperty]
+    public partial bool IsSettingsExpanded { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsThresholdEnabled))]
+    [NotifyPropertyChangedFor(nameof(ThresholdDisplayText))]
+    [NotifyPropertyChangedFor(nameof(ThresholdCompactBadgeText))]
+    [NotifyPropertyChangedFor(nameof(CompactSettingsSummaryText))]
+    [NotifyPropertyChangedFor(nameof(AlgorithmHintText))]
+    public partial AlgorithmOption SelectedAlgorithm { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(SimilarityThresholdPercent))]
+    [NotifyPropertyChangedFor(nameof(ThresholdDisplayText))]
+    [NotifyPropertyChangedFor(nameof(ThresholdCompactBadgeText))]
+    [NotifyPropertyChangedFor(nameof(CompactSettingsSummaryText))]
+    public partial double SimilarityThreshold { get; set; }
+
+    [ObservableProperty]
+    public partial bool IncludeSubdirectories { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool AspectRatioGuard { get; set; } = true;
+
+    [ObservableProperty]
+    public partial KeepStrategyOption SelectedKeepStrategy { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsIdle))]
+    [NotifyPropertyChangedFor(nameof(IsThresholdEnabled))]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
+    [NotifyCanExecuteChangedFor(nameof(RunScanCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelScanCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearSourcesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestRecycleCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReapplyRecommendationCommand))]
+    [NotifyCanExecuteChangedFor(nameof(KeepAllImagesCommand))]
+    public partial bool IsScanning { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsIdle))]
+    [NotifyCanExecuteChangedFor(nameof(RunScanCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearSourcesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestRecycleCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmRecycleCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReapplyRecommendationCommand))]
+    [NotifyCanExecuteChangedFor(nameof(KeepAllImagesCommand))]
+    public partial bool IsRecycling { get; set; }
+
+    [ObservableProperty]
+    public partial double ScanProgressPercent { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsProgressIndeterminate { get; set; }
+
+    [ObservableProperty]
+    public partial string StatusMessage { get; set; } = "就绪 · 支持 WebP、JXL、AVIF、HEIC、PNG、JPG、PSD、RAW 等格式";
+
+    [ObservableProperty]
+    public partial string EmptyStateTitle { get; set; } = "导入图片或文件夹以开始查重";
+
+    [ObservableProperty]
+    public partial string EmptyStateSubtitle { get; set; } = "点击上方「添加图片」或「添加文件夹」，也可直接将文件/目录拖入窗口中";
+
+    // 大图对比预览面板状态
+    [ObservableProperty]
+    public partial bool IsPreviewOpen { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasComparisonPair))]
+    public partial DuplicateItemViewModel? PreviewLeftItem { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasComparisonPair))]
+    public partial DuplicateItemViewModel? PreviewRightItem { get; set; }
+
+    [ObservableProperty]
+    public partial WriteableBitmap? PreviewLeftBitmap { get; set; }
+
+    [ObservableProperty]
+    public partial WriteableBitmap? PreviewRightBitmap { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsPreviewLoading { get; set; }
+
+    // 移入回收站确认弹窗状态
+    [ObservableProperty]
+    public partial bool IsConfirmRecycleOpen { get; set; }
+
+    [ObservableProperty]
+    public partial string ConfirmRecycleSummary { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string ConfirmRecycleWarning { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasConfirmRecycleWarning { get; set; }
+
+    // 汇总统计属性
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasResults))]
+    [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
+    public partial int TotalGroupsCount { get; set; }
+
+    [ObservableProperty]
+    public partial int TotalKeepCount { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RequestRecycleCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmRecycleCommand))]
+    public partial int TotalRecycleCount { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAnyZeroKeepWarning))]
+    public partial int ZeroKeepWarningGroupCount { get; set; }
+
+    [ObservableProperty]
+    public partial string FooterSummaryText { get; set; } = "暂无待处理项";
+
+    [ObservableProperty]
+    public partial string RecycleButtonText { get; set; } = "将未勾选项移至回收站";
+
+    public bool IsIdle => !IsScanning && !IsRecycling;
+
+    public bool HasSources => Sources.Count > 0;
+
+    public bool HasResults => TotalGroupsCount > 0;
+
+    public bool ShowEmptyState => !IsScanning && TotalGroupsCount == 0;
+
+    public bool HasComparisonPair => PreviewLeftItem is not null && PreviewRightItem is not null;
+
+    public bool HasAnyZeroKeepWarning => ZeroKeepWarningGroupCount > 0;
+
+    public int SimilarityThresholdPercent => (int)Math.Round(SimilarityThreshold);
+
+    public bool IsThresholdEnabled => IsIdle && SelectedAlgorithm.SupportsThreshold;
+
+    public string AlgorithmHintText => SelectedAlgorithm.Description;
+
+    public string ThresholdDisplayText
+    {
+        get
+        {
+            if (!SelectedAlgorithm.SupportsThreshold)
+            {
+                return "100%（字节完全一致）";
+            }
+
+            int pct = SimilarityThresholdPercent;
+            int maxBits = SimdImageHasher.ThresholdPercentToMaxDistance(pct);
+            return $"{pct}%（允许 ≤ {maxBits}/64 bit 差异）";
+        }
+    }
+
+    public string ThresholdCompactBadgeText
+    {
+        get
+        {
+            if (!SelectedAlgorithm.SupportsThreshold)
+            {
+                return "100% · 精确";
+            }
+
+            int pct = SimilarityThresholdPercent;
+            int maxBits = SimdImageHasher.ThresholdPercentToMaxDistance(pct);
+            return $"{pct}% · ≤{maxBits} bit";
+        }
+    }
+
+    public string CompactSettingsSummaryText => SelectedAlgorithm.SupportsThreshold
+        ? $"{SelectedAlgorithm.Kind} · {SimilarityThresholdPercent}%"
+        : "Exact · 100%";
+
+    [RelayCommand]
+    private void ToggleSettings() => IsSettingsExpanded = !IsSettingsExpanded;
+
+    public string SourcesSummaryText
+    {
+        get
+        {
+            if (Sources.Count == 0)
+            {
+                return "尚未导入扫描源（支持直接拖放文件或文件夹到窗口）";
+            }
+
+            return (_folderSourceCount, _fileSourceCount) switch
+            {
+                (> 0, > 0) => $"已导入 {_folderSourceCount:N0} 个文件夹、{_fileSourceCount:N0} 张图片",
+                (> 0, 0) => $"已导入 {_folderSourceCount:N0} 个文件夹",
+                _ => $"已导入 {_fileSourceCount:N0} 张图片"
+            };
+        }
+    }
+
+    public bool ForceSourcesOverview => Sources.Count > MaxInlineChipCandidates;
+
+    public string SourcesOverviewBadgeText => (_folderSourceCount, _fileSourceCount) switch
+    {
+        (> 0, > 0) => $"共 {Sources.Count:N0} 项：{_folderSourceCount:N0} 个文件夹 · {_fileSourceCount:N0} 张图片",
+        (> 0, 0) => $"已导入 {_folderSourceCount:N0} 个文件夹",
+        (> 0 or 0, > 0) => $"已导入 {_fileSourceCount:N0} 张图片",
+        _ => string.Empty
+    };
+
+    public string SourcesOverviewToolTip
+    {
+        get
+        {
+            if (Sources.Count == 0)
+            {
+                return string.Empty;
+            }
+
+            const int MaxPreviewLines = 8;
+            IEnumerable<string> previewLines = Sources
+                .Take(MaxPreviewLines)
+                .Select(s => $"[{s.TypeBadge}] {s.FullPath}");
+
+            string moreSuffix = Sources.Count > MaxPreviewLines
+                ? $"\n…等共 {Sources.Count:N0} 项"
+                : string.Empty;
+
+            return $"{SourcesSummaryText}\n{string.Join('\n', previewLines)}{moreSuffix}\n\n点击可展开完整列表或移除单项";
+        }
+    }
+
+    partial void OnSelectedAlgorithmChanged(AlgorithmOption value)
+    {
+        SimilarityThreshold = value.RecommendedThresholdPercent;
+    }
+
+    partial void OnSelectedKeepStrategyChanged(KeepStrategyOption value)
+    {
+        if (DuplicateGroups.Count > 0)
+        {
+            ApplyRecommendationToAllGroups(value.Strategy);
+        }
+    }
+
+    public int AddPaths(IEnumerable<string> rawPaths)
+    {
+        int added = 0;
+        foreach (string raw in rawPaths)
+        {
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                continue;
+            }
+
+            string fullPath;
+            try
+            {
+                fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));
+            }
+            catch
+            {
+                continue;
+            }
+
+            if (Directory.Exists(fullPath))
+            {
+                if (_sourcePathSet.Add(fullPath))
+                {
+                    var vmItem = new ScanSourceItemViewModel(fullPath, isDirectory: true, RemoveSource);
+                    Sources.Add(vmItem);
+                    if (InlineSources.Count < MaxInlineChipCandidates)
+                    {
+                        InlineSources.Add(vmItem);
+                    }
+
+                    _folderSourceCount++;
+                    added++;
+                }
+            }
+            else if (File.Exists(fullPath) && ImageFormatCatalog.IsSupportedImageFile(fullPath))
+            {
+                if (_sourcePathSet.Add(fullPath))
+                {
+                    var vmItem = new ScanSourceItemViewModel(fullPath, isDirectory: false, RemoveSource);
+                    Sources.Add(vmItem);
+                    if (InlineSources.Count < MaxInlineChipCandidates)
+                    {
+                        InlineSources.Add(vmItem);
+                    }
+
+                    _fileSourceCount++;
+                    added++;
+                }
+            }
+        }
+
+        if (added > 0)
+        {
+            RaiseSourcesChanged();
+            StatusMessage = $"已添加 {added:N0} 个扫描项（{SourcesSummaryText}）";
+        }
+
+        return added;
+    }
+
+    [RelayCommand]
+    private void RemoveSource(ScanSourceItemViewModel? item)
+    {
+        if (item is null || !IsIdle)
+        {
+            return;
+        }
+
+        if (_sourcePathSet.Remove(item.FullPath))
+        {
+            if (item.IsDirectory)
+            {
+                _folderSourceCount = Math.Max(0, _folderSourceCount - 1);
+            }
+            else
+            {
+                _fileSourceCount = Math.Max(0, _fileSourceCount - 1);
+            }
+
+            Sources.Remove(item);
+            if (InlineSources.Remove(item) && Sources.Count >= MaxInlineChipCandidates)
+            {
+                InlineSources.Add(Sources[MaxInlineChipCandidates - 1]);
+            }
+
+            RaiseSourcesChanged();
+        }
+    }
+
+    private bool CanClearSources() => IsIdle && Sources.Count > 0;
+
+    [RelayCommand(CanExecute = nameof(CanClearSources))]
+    private void ClearSources()
+    {
+        _sourcePathSet.Clear();
+        _folderSourceCount = 0;
+        _fileSourceCount = 0;
+        InlineSources.Clear();
+        Sources.Clear();
+        RaiseSourcesChanged();
+        StatusMessage = "已清空导入列表";
+    }
+
+    [RelayCommand]
+    private void SetPresetThreshold(string? presetValue)
+    {
+        if (!IsThresholdEnabled || !int.TryParse(presetValue, out int parsed))
+        {
+            return;
+        }
+
+        SimilarityThreshold = Math.Clamp(parsed, 75, 100);
+    }
+
+    private bool CanRunScan() => IsIdle && Sources.Count > 0;
+
+    [RelayCommand(CanExecute = nameof(CanRunScan))]
+    private async Task RunScanAsync()
+    {
+        ClosePreview();
+        IsConfirmRecycleOpen = false;
+        DuplicateGroups.Clear();
+        ThumbnailLoader.Clear();
+        UpdateTotals();
+
+        _scanCts?.Cancel();
+        _scanCts?.Dispose();
+        _scanCts = new CancellationTokenSource();
+        CancellationToken ct = _scanCts.Token;
+
+        IsScanning = true;
+        IsProgressIndeterminate = true;
+        ScanProgressPercent = 0;
+        StatusMessage = "正在准备扫描任务…";
+
+        var scanOptions = new ScanOptions(
+            Algorithm: SelectedAlgorithm.Kind,
+            SimilarityThresholdPercent: SimilarityThresholdPercent,
+            IncludeSubdirectories: IncludeSubdirectories,
+            AspectRatioGuard: AspectRatioGuard,
+            KeepStrategy: SelectedKeepStrategy.Strategy);
+
+        List<string> inputPaths = Sources.Select(s => s.FullPath).ToList();
+
+        var progress = new Progress<ScanProgressReport>(report =>
+        {
+            if (!IsScanning)
+            {
+                return;
+            }
+
+            if (report.TotalFiles <= 0)
+            {
+                IsProgressIndeterminate = true;
+                StatusMessage = report.StageText;
+            }
+            else
+            {
+                IsProgressIndeterminate = false;
+                ScanProgressPercent = Math.Clamp(report.ProcessedFiles * 100.0 / report.TotalFiles, 0.0, 100.0);
+                string failSuffix = report.SkippedOrFailedFiles > 0 ? $" · 跳过异常 {report.SkippedOrFailedFiles}" : string.Empty;
+                StatusMessage = $"{report.StageText} ({report.ProcessedFiles:N0} / {report.TotalFiles:N0}{failSuffix})";
+            }
+        });
+
+        try
+        {
+            ScanSummaryResult summary = await _scanner.ScanAsync(inputPaths, scanOptions, progress, ct);
+
+            foreach (DuplicateGroupResult group in summary.Groups)
+            {
+                DuplicateGroups.Add(new DuplicateGroupViewModel(
+                    group,
+                    UpdateTotals,
+                    OpenComparisonPreview,
+                    HandleDeleteSingleGroupRequested,
+                    HandleIgnoreGroupRequested));
+            }
+
+            UpdateTotals();
+
+            string skipNote = summary.ExactSkippedDecodes > 0
+                ? $"（字节预折叠省去 {summary.ExactSkippedDecodes:N0} 次重复解码）"
+                : string.Empty;
+
+            if (DuplicateGroups.Count > 0)
+            {
+                StatusMessage = $"检查完成：共扫描 {summary.TotalScannedImages:N0} 张图片{skipNote}，耗时 {summary.Elapsed.TotalSeconds:F2} 秒，发现 {DuplicateGroups.Count:N0} 组重复/相似图片";
+            }
+            else
+            {
+                EmptyStateTitle = summary.TotalScannedImages < 2
+                    ? "候选图片不足 2 张"
+                    : "未发现重复或相似的图片";
+                EmptyStateSubtitle = summary.TotalScannedImages < 2
+                    ? "请添加包含更多受支持格式图片的文件夹或多张图片后再试"
+                    : $"已完成对 {summary.TotalScannedImages:N0} 张图片的检查（耗时 {summary.Elapsed.TotalSeconds:F2} 秒）。如需查找更宽泛的相似图，可适当调低相似度阈值。";
+                StatusMessage = $"检查完成：共扫描 {summary.TotalScannedImages:N0} 张图片，耗时 {summary.Elapsed.TotalSeconds:F2} 秒，未发现重复项";
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "扫描已取消";
+            EmptyStateTitle = "扫描已中止";
+            EmptyStateSubtitle = "可调整检查参数后重新点击「开始运行」";
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"扫描出错：{ex.Message}";
+        }
+        finally
+        {
+            IsScanning = false;
+            IsProgressIndeterminate = false;
+            ScanProgressPercent = 100;
+        }
+    }
+
+    private bool CanCancelScan() => IsScanning;
+
+    [RelayCommand(CanExecute = nameof(CanCancelScan))]
+    private void CancelScan()
+    {
+        _scanCts?.Cancel();
+    }
+
+    private bool CanModifyResultSelection() => IsIdle && DuplicateGroups.Count > 0;
+
+    [RelayCommand(CanExecute = nameof(CanModifyResultSelection))]
+    private void ReapplyRecommendation()
+    {
+        ApplyRecommendationToAllGroups(SelectedKeepStrategy.Strategy);
+        StatusMessage = $"已按「{SelectedKeepStrategy.Name}」重新勾选推荐保留图片";
+    }
+
+    [RelayCommand(CanExecute = nameof(CanModifyResultSelection))]
+    private void KeepAllImages()
+    {
+        foreach (DuplicateGroupViewModel group in DuplicateGroups)
+        {
+            group.SetAllKeep(true, notifyGlobal: false);
+        }
+
+        UpdateTotals();
+        StatusMessage = "已将所有重复组设为全部保留";
+    }
+
+    private void ApplyRecommendationToAllGroups(KeepSelectionStrategy strategy)
+    {
+        foreach (DuplicateGroupViewModel group in DuplicateGroups)
+        {
+            group.ApplyKeepStrategy(strategy, notifyGlobal: false);
+        }
+
+        UpdateTotals();
+    }
+
+    private async void OpenComparisonPreview(DuplicateItemViewModel clickedItem)
+    {
+        _previewCts?.Cancel();
+        _previewCts?.Dispose();
+        _previewCts = new CancellationTokenSource();
+        CancellationToken ct = _previewCts.Token;
+
+        DuplicateGroupViewModel group = clickedItem.ParentGroup;
+        DuplicateItemViewModel? anchor = group.AnchorOrRecommendedItem;
+
+        DuplicateItemViewModel left;
+        DuplicateItemViewModel? right;
+
+        if (anchor is not null && !ReferenceEquals(anchor, clickedItem))
+        {
+            left = anchor;
+            right = clickedItem;
+        }
+        else
+        {
+            left = clickedItem;
+            right = group.Items.FirstOrDefault(i => !ReferenceEquals(i, clickedItem));
+        }
+
+        PreviewLeftItem = left;
+        PreviewRightItem = right;
+        PreviewLeftBitmap = left.Thumbnail;
+        PreviewRightBitmap = right?.Thumbnail;
+        IsPreviewOpen = true;
+        IsPreviewLoading = true;
+
+        try
+        {
+            Task<WriteableBitmap?> leftTask = ThumbnailLoader.LoadLargePreviewAsync(left.FilePath, 1200, ct);
+            Task<WriteableBitmap?>? rightTask = right is not null
+                ? ThumbnailLoader.LoadLargePreviewAsync(right.FilePath, 1200, ct)
+                : null;
+
+            WriteableBitmap? leftBmp = await leftTask;
+            WriteableBitmap? rightBmp = rightTask is not null ? await rightTask : null;
+
+            if (!ct.IsCancellationRequested)
+            {
+                if (leftBmp is not null)
+                {
+                    PreviewLeftBitmap = leftBmp;
+                }
+
+                if (rightBmp is not null)
+                {
+                    PreviewRightBitmap = rightBmp;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 切换了新的预览目标，正常忽略
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                IsPreviewLoading = false;
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void ClosePreview()
+    {
+        _previewCts?.Cancel();
+        IsPreviewOpen = false;
+        IsPreviewLoading = false;
+        PreviewLeftItem = null;
+        PreviewRightItem = null;
+        PreviewLeftBitmap = null;
+        PreviewRightBitmap = null;
+    }
+
+    private bool CanRequestRecycle() => IsIdle && TotalRecycleCount > 0;
+
+    [RelayCommand(CanExecute = nameof(CanRequestRecycle))]
+    private void RequestRecycle()
+    {
+        _pendingRecycleScopeGroups = null;
+        long reclaimBytes = DuplicateGroups.Sum(g => g.ReclaimableBytes);
+        ConfirmRecycleSummary = $"即将把列表中所有未勾选保留的 {TotalRecycleCount:N0} 张重复图片移至系统回收站（预计释放 {ImageFormatCatalog.FormatFileSize(reclaimBytes)} 空间），并保留已勾选的 {TotalKeepCount:N0} 张图片。您可以随时从系统回收站还原它们。";
+
+        if (ZeroKeepWarningGroupCount > 0)
+        {
+            HasConfirmRecycleWarning = true;
+            ConfirmRecycleWarning = $"注意：当前有 {ZeroKeepWarningGroupCount} 组图片没有勾选任何保留项！继续执行将导致这些组的全部副本都被移入回收站。";
+        }
+        else
+        {
+            HasConfirmRecycleWarning = false;
+            ConfirmRecycleWarning = string.Empty;
+        }
+
+        IsConfirmRecycleOpen = true;
+        ConfirmRecycleCommand.NotifyCanExecuteChanged();
+    }
+
+    private async void HandleDeleteSingleGroupRequested(DuplicateGroupViewModel group)
+    {
+        if (!IsIdle || group.RecycleCount <= 0)
+        {
+            return;
+        }
+
+        // 若该行未勾选任何保留项（整组全部会被删除），弹出安全确认框防止误删全部副本
+        if (group.KeepCount == 0)
+        {
+            _pendingRecycleScopeGroups = [group];
+            ConfirmRecycleSummary = $"即将把「{group.GroupTitle}」中未勾选的 {group.RecycleCount:N0} 张图片移至系统回收站（预计释放 {ImageFormatCatalog.FormatFileSize(group.ReclaimableBytes)}）。";
+            HasConfirmRecycleWarning = true;
+            ConfirmRecycleWarning = $"注意：{group.GroupTitle}没有勾选任何保留图片！继续执行将该组的全部副本移入回收站。";
+            IsConfirmRecycleOpen = true;
+            ConfirmRecycleCommand.NotifyCanExecuteChanged();
+            return;
+        }
+
+        await ExecuteRecycleForGroupsAsync([group]);
+    }
+
+    private void HandleIgnoreGroupRequested(DuplicateGroupViewModel group)
+    {
+        if (!IsIdle)
+        {
+            return;
+        }
+
+        int count = group.Items.Count;
+        int groupNo = group.GroupNumber;
+
+        if (IsPreviewOpen && ((PreviewLeftItem is not null && ReferenceEquals(PreviewLeftItem.ParentGroup, group))
+            || (PreviewRightItem is not null && ReferenceEquals(PreviewRightItem.ParentGroup, group))))
+        {
+            ClosePreview();
+        }
+
+        if (DuplicateGroups.Remove(group))
+        {
+            UpdateTotals();
+            if (DuplicateGroups.Count == 0)
+            {
+                EmptyStateTitle = "所有重复项已处理完毕";
+                EmptyStateSubtitle = "您可以重新调整参数运行检查，或导入新的图片与文件夹";
+            }
+
+            StatusMessage = $"已忽略第 {groupNo} 组重复（组内全部 {count} 张图片均予以保留）";
+        }
+    }
+
+    [RelayCommand]
+    private void CancelConfirmRecycle()
+    {
+        if (!IsRecycling)
+        {
+            _pendingRecycleScopeGroups = null;
+            IsConfirmRecycleOpen = false;
+        }
+    }
+
+    private bool CanConfirmRecycle() => !IsRecycling && TotalRecycleCount > 0;
+
+    [RelayCommand(CanExecute = nameof(CanConfirmRecycle))]
+    private async Task ConfirmRecycleAsync()
+    {
+        IReadOnlyList<DuplicateGroupViewModel> targetGroups = _pendingRecycleScopeGroups ?? DuplicateGroups.ToList();
+        _pendingRecycleScopeGroups = null;
+        await ExecuteRecycleForGroupsAsync(targetGroups);
+    }
+
+    private async Task ExecuteRecycleForGroupsAsync(IReadOnlyList<DuplicateGroupViewModel> targetGroups)
+    {
+        bool isSingleGroup = targetGroups.Count == 1 && DuplicateGroups.Count > 1;
+        List<(DuplicateGroupViewModel Group, DuplicateItemViewModel Item)> targets = targetGroups
+            .SelectMany(g => g.Items.Where(i => !i.IsKeep).Select(i => (g, i)))
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            IsConfirmRecycleOpen = false;
+            return;
+        }
+
+        IsRecycling = true;
+        StatusMessage = $"正在将 {targets.Count:N0} 张图片移至系统回收站…";
+
+        try
+        {
+            List<(string FilePath, long SizeBytes)> payload = targets
+                .Select(t => (t.Item.FilePath, t.Item.Record.FileSizeBytes))
+                .ToList();
+
+            RecycleOperationResult result = await RecycleBinService.MoveToRecycleBinAsync(payload);
+
+            StringComparer pathComparer = OperatingSystem.IsWindows()
+                ? StringComparer.OrdinalIgnoreCase
+                : StringComparer.Ordinal;
+            var deletedSet = new HashSet<string>(result.SucceededPaths, pathComparer);
+
+            ThumbnailLoader.RemoveFromCache(deletedSet);
+
+            if (IsPreviewOpen && ((PreviewLeftItem is not null && deletedSet.Contains(PreviewLeftItem.FilePath))
+                || (PreviewRightItem is not null && deletedSet.Contains(PreviewRightItem.FilePath))))
+            {
+                ClosePreview();
+            }
+
+            foreach (DuplicateGroupViewModel group in targetGroups.ToList())
+            {
+                for (int iIdx = group.Items.Count - 1; iIdx >= 0; iIdx--)
+                {
+                    if (deletedSet.Contains(group.Items[iIdx].FilePath))
+                    {
+                        group.Items.RemoveAt(iIdx);
+                    }
+                }
+
+                // 组内剩余不足 2 张时已不再构成重复组，直接从待处理列表中移除
+                if (group.Items.Count < 2)
+                {
+                    DuplicateGroups.Remove(group);
+                }
+                else
+                {
+                    group.NotifyItemsMutated();
+                }
+            }
+
+            UpdateTotals();
+            IsConfirmRecycleOpen = false;
+
+            if (DuplicateGroups.Count == 0)
+            {
+                EmptyStateTitle = "重复图片清理完成";
+                EmptyStateSubtitle = $"已将未勾选的重复图片移至系统回收站（本次释放 {ImageFormatCatalog.FormatFileSize(result.ReclaimedBytes)} 空间）";
+            }
+
+            StatusMessage = result.FailedPaths.Count == 0
+                ? (isSingleGroup
+                    ? $"已将 {targetGroups[0].GroupTitle} 未勾选的 {result.SucceededPaths.Count:N0} 张图片移至回收站（释放 {ImageFormatCatalog.FormatFileSize(result.ReclaimedBytes)}）"
+                    : $"清理完成：成功将 {result.SucceededPaths.Count:N0} 张图片移至回收站，释放 {ImageFormatCatalog.FormatFileSize(result.ReclaimedBytes)} 空间")
+                : $"部分完成：已移入回收站 {result.SucceededPaths.Count:N0} 张（释放 {ImageFormatCatalog.FormatFileSize(result.ReclaimedBytes)}），{result.FailedPaths.Count} 张失败（{result.FailedPaths[0].Error}）";
+        }
+        finally
+        {
+            IsRecycling = false;
+        }
+    }
+
+    private void RaiseSourcesChanged()
+    {
+        OnPropertyChanged(nameof(HasSources));
+        OnPropertyChanged(nameof(ForceSourcesOverview));
+        OnPropertyChanged(nameof(SourcesSummaryText));
+        OnPropertyChanged(nameof(SourcesOverviewBadgeText));
+        OnPropertyChanged(nameof(SourcesOverviewToolTip));
+        RunScanCommand.NotifyCanExecuteChanged();
+        ClearSourcesCommand.NotifyCanExecuteChanged();
+    }
+
+    private void UpdateTotals()
+    {
+        int groups = DuplicateGroups.Count;
+        int keep = 0;
+        int recycle = 0;
+        int zeroKeepGroups = 0;
+        long reclaimBytes = 0;
+
+        foreach (DuplicateGroupViewModel g in DuplicateGroups)
+        {
+            int gKeep = 0;
+            foreach (DuplicateItemViewModel item in g.Items)
+            {
+                if (item.IsKeep)
+                {
+                    keep++;
+                    gKeep++;
+                }
+                else
+                {
+                    recycle++;
+                    reclaimBytes += item.Record.FileSizeBytes;
+                }
+            }
+
+            if (g.Items.Count > 0 && gKeep == 0)
+            {
+                zeroKeepGroups++;
+            }
+        }
+
+        TotalGroupsCount = groups;
+        TotalKeepCount = keep;
+        TotalRecycleCount = recycle;
+        ZeroKeepWarningGroupCount = zeroKeepGroups;
+
+        if (groups == 0)
+        {
+            FooterSummaryText = "当前无重复图片结果";
+            RecycleButtonText = "将未勾选项移至回收站";
+        }
+        else
+        {
+            string warnPart = zeroKeepGroups > 0 ? $" · ⚠️ {zeroKeepGroups} 组未选保留项" : string.Empty;
+            FooterSummaryText = $"共 {groups:N0} 组重复 · 勾选保留 {keep:N0} 张 · 待移入回收站 {recycle:N0} 张（预计释放 {ImageFormatCatalog.FormatFileSize(reclaimBytes)}）{warnPart}";
+            RecycleButtonText = recycle > 0
+                ? $"移至回收站 ({recycle:N0} 张 · {ImageFormatCatalog.FormatFileSize(reclaimBytes)})"
+                : "将未勾选项移至回收站";
+        }
+
+        ReapplyRecommendationCommand.NotifyCanExecuteChanged();
+        KeepAllImagesCommand.NotifyCanExecuteChanged();
+    }
+}
+

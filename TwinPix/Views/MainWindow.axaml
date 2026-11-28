@@ -1,0 +1,864 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:TwinPix.ViewModels"
+        xmlns:models="using:TwinPix.Models"
+        xmlns:controls="using:TwinPix.Controls"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        d:DesignWidth="1280" d:DesignHeight="820"
+        Width="1280" Height="820"
+        MinWidth="980" MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+        DragDrop.AllowDrop="True"
+        x:Class="TwinPix.Views.MainWindow"
+        x:DataType="vm:MainViewModel"
+        Icon="/Assets/avalonia-logo.ico"
+        Title="TwinPix — 全格式高性能图片查重与去重">
+
+    <Design.DataContext>
+        <vm:MainViewModel />
+    </Design.DataContext>
+
+    <Grid>
+        <!-- 紧凑高效的主页面骨架：默认折叠参数面板，最大化纵向结果可视区 -->
+        <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="10,8,10,8" RowSpacing="6">
+
+            <!-- 1. 单行紧凑顶栏（导入图标 + 内联路径芯片 + 折叠设置开关 + 运行图标） -->
+            <Border Grid.Row="0"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="10,6">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                    <!-- 左侧：应用名与纯图标导入操作 -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <TextBlock Text="TwinPix"
+                                   FontSize="15.5"
+                                   FontWeight="Bold"
+                                   VerticalAlignment="Center"
+                                   Margin="2,0,6,0" />
+
+                        <Button Classes="icon-btn"
+                                Click="OnAddImagesClick"
+                                IsEnabled="{Binding IsIdle}"
+                                ToolTip.Tip="添加图片（可多选，也支持直接拖放文件到窗口）">
+                            <PathIcon Data="{StaticResource IconImageAdd}" Width="16" Height="16" />
+                        </Button>
+
+                        <Button Classes="icon-btn"
+                                Click="OnAddFoldersClick"
+                                IsEnabled="{Binding IsIdle}"
+                                ToolTip.Tip="添加文件夹（可多选，也支持直接拖放目录到窗口）">
+                            <PathIcon Data="{StaticResource IconFolderAdd}" Width="16" Height="16" />
+                        </Button>
+
+                        <Button Classes="icon-btn"
+                                Command="{Binding ClearSourcesCommand}"
+                                IsVisible="{Binding HasSources}"
+                                ToolTip.Tip="清空所有已导入的图片和文件夹">
+                            <PathIcon Data="{StaticResource IconClearAll}" Width="15" Height="15" />
+                        </Button>
+                    </StackPanel>
+
+                    <!-- 中间：自适应导入项展示（单行放得下时显示逐项标签，超出单行宽度时自动切换为统计概览） -->
+                    <Grid Grid.Column="1" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding SourcesSummaryText}"
+                                   IsVisible="{Binding !HasSources}"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                   FontSize="12"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+
+                        <controls:AdaptiveSourcesPanel IsVisible="{Binding HasSources}"
+                                                       ForceOverview="{Binding ForceSourcesOverview}"
+                                                       Height="28"
+                                                       VerticalAlignment="Center">
+                            <!-- 子元素 0：单行放得下时显示的内联芯片条 -->
+                            <ItemsControl ItemsSource="{Binding InlineSources}" VerticalAlignment="Center">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Orientation="Horizontal" Spacing="5" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ScanSourceItemViewModel">
+                                        <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="5"
+                                                Padding="7,2"
+                                                ToolTip.Tip="{Binding FullPath}">
+                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding TypeBadge}"
+                                                           FontSize="10.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                                           VerticalAlignment="Center" />
+                                                <TextBlock Text="{Binding DisplayName}"
+                                                           FontSize="11.5"
+                                                           MaxWidth="180"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <Button Command="{Binding RemoveCommand}"
+                                                        Width="18"
+                                                        Height="18"
+                                                        Padding="0"
+                                                        HorizontalContentAlignment="Center"
+                                                        VerticalContentAlignment="Center"
+                                                        Background="Transparent"
+                                                        BorderThickness="0"
+                                                        ToolTip.Tip="移除此导入项">
+                                                    <PathIcon Data="{StaticResource IconDismiss}" Width="9" Height="9" />
+                                                </Button>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- 子元素 1：单行显示不下时自动切换显示的统计概览胶囊（点击可弹出完整虚拟化列表） -->
+                            <Button Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="5"
+                                    Padding="10,3"
+                                    VerticalAlignment="Center"
+                                    ToolTip.Tip="{Binding SourcesOverviewToolTip}">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <PathIcon Data="{StaticResource IconFolderOpen}"
+                                              Width="13"
+                                              Height="13"
+                                              Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                    <TextBlock Text="{Binding SourcesOverviewBadgeText}"
+                                               FontSize="12"
+                                               FontWeight="Medium"
+                                               TextTrimming="CharacterEllipsis"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+
+                                <Button.Flyout>
+                                    <Flyout Placement="BottomEdgeAlignedLeft">
+                                        <StackPanel Width="380" Spacing="6">
+                                            <TextBlock Text="{Binding SourcesSummaryText}"
+                                                       FontSize="12.5"
+                                                       FontWeight="SemiBold"
+                                                       Margin="2,0,0,2" />
+                                            <ItemsControl ItemsSource="{Binding Sources}" MaxHeight="280">
+                                                <ItemsControl.Template>
+                                                    <ControlTemplate>
+                                                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                                                      HorizontalScrollBarVisibility="Disabled">
+                                                            <ItemsPresenter />
+                                                        </ScrollViewer>
+                                                    </ControlTemplate>
+                                                </ItemsControl.Template>
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <VirtualizingStackPanel />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="vm:ScanSourceItemViewModel">
+                                                        <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                                                CornerRadius="5"
+                                                                Padding="8,4"
+                                                                Margin="0,0,0,4"
+                                                                ToolTip.Tip="{Binding FullPath}">
+                                                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                                                <TextBlock Grid.Column="0"
+                                                                           Text="{Binding TypeBadge}"
+                                                                           FontSize="11"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                                                           VerticalAlignment="Center" />
+                                                                <TextBlock Grid.Column="1"
+                                                                           Text="{Binding FullPath}"
+                                                                           FontSize="11.5"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           VerticalAlignment="Center" />
+                                                                <Button Grid.Column="2"
+                                                                        Classes="icon-btn-sm"
+                                                                        Width="22"
+                                                                        Height="22"
+                                                                        Command="{Binding RemoveCommand}"
+                                                                        ToolTip.Tip="移除此项">
+                                                                    <PathIcon Data="{StaticResource IconDismiss}" Width="9.5" Height="9.5" />
+                                                                </Button>
+                                                            </Grid>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </StackPanel>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                        </controls:AdaptiveSourcesPanel>
+                    </Grid>
+
+                    <!-- 右侧：当前算法摘要标签 + 参数折叠开关 + 运行/停止纯图标按钮 -->
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button Command="{Binding ToggleSettingsCommand}"
+                                Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                BorderThickness="0"
+                                CornerRadius="5"
+                                Padding="8,4"
+                                VerticalAlignment="Center"
+                                ToolTip.Tip="当前检查算法与相似度阈值（点击展开或收起参数设置）">
+                            <TextBlock Text="{Binding CompactSettingsSummaryText}"
+                                       FontSize="11.5"
+                                       FontWeight="Medium"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </Button>
+
+                        <ToggleButton Classes="icon-btn"
+                                      IsChecked="{Binding IsSettingsExpanded}"
+                                      ToolTip.Tip="展开 / 折叠检查算法、阈值与默认保留策略设置">
+                            <PathIcon Data="{StaticResource IconOptions}" Width="15" Height="15" />
+                        </ToggleButton>
+
+                        <Button Classes="icon-btn"
+                                Command="{Binding CancelScanCommand}"
+                                IsVisible="{Binding IsScanning}"
+                                ToolTip.Tip="停止当前正在运行的扫描">
+                            <PathIcon Data="{StaticResource IconStop}" Width="14" Height="14" />
+                        </Button>
+
+                        <Button Classes="icon-btn accent"
+                                Command="{Binding RunScanCommand}"
+                                ToolTip.Tip="开始运行重复图片检查">
+                            <PathIcon Data="{StaticResource IconPlay}" Width="14" Height="14" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- 2. 可折叠检查参数与策略面板（默认折叠，展开时采用上下列宽严格对齐的两行网格布局） -->
+            <Border Grid.Row="1"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12,10"
+                    IsVisible="{Binding IsSettingsExpanded}">
+                <Grid RowDefinitions="Auto,Auto" RowSpacing="8">
+                    <!-- 第一行：检查算法 | 相似度阈值滑块 + 数值徽标 + 预设档位 -->
+                    <Grid Grid.Row="0"
+                          ColumnDefinitions="68,292,22,76,175,112,Auto,*"
+                          VerticalAlignment="Center">
+                        <TextBlock Grid.Column="0"
+                                   Text="检查算法"
+                                   FontWeight="SemiBold"
+                                   FontSize="12.5"
+                                   VerticalAlignment="Center" />
+
+                        <ComboBox Grid.Column="1"
+                                  ItemsSource="{Binding Algorithms}"
+                                  SelectedItem="{Binding SelectedAlgorithm}"
+                                  IsEnabled="{Binding IsIdle}"
+                                  HorizontalAlignment="Stretch"
+                                  VerticalAlignment="Center"
+                                  ToolTip.Tip="{Binding AlgorithmHintText}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="models:AlgorithmOption">
+                                    <TextBlock Text="{Binding Name}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+
+                        <Border Grid.Column="2"
+                                Width="1"
+                                Height="18"
+                                HorizontalAlignment="Center"
+                                Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+
+                        <TextBlock Grid.Column="3"
+                                   Text="相似度阈值"
+                                   FontWeight="SemiBold"
+                                   FontSize="12.5"
+                                   VerticalAlignment="Center" />
+
+                        <Slider Grid.Column="4"
+                                Minimum="75"
+                                Maximum="100"
+                                TickFrequency="1"
+                                IsSnapToTickEnabled="True"
+                                Margin="0,0,10,0"
+                                Value="{Binding SimilarityThreshold}"
+                                IsEnabled="{Binding IsThresholdEnabled}"
+                                VerticalAlignment="Center"
+                                ToolTip.Tip="{Binding ThresholdDisplayText}" />
+
+                        <Border Grid.Column="5"
+                                Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                CornerRadius="4"
+                                Padding="6,4"
+                                HorizontalAlignment="Stretch"
+                                VerticalAlignment="Center"
+                                ToolTip.Tip="{Binding ThresholdDisplayText}">
+                            <TextBlock Text="{Binding ThresholdCompactBadgeText}"
+                                       FontSize="12"
+                                       FontWeight="Medium"
+                                       HorizontalAlignment="Center" />
+                        </Border>
+
+                        <StackPanel Grid.Column="6"
+                                    Orientation="Horizontal"
+                                    Spacing="4"
+                                    Margin="8,0,0,0"
+                                    VerticalAlignment="Center">
+                            <Button Content="97%"
+                                    Command="{Binding SetPresetThresholdCommand}"
+                                    CommandParameter="97"
+                                    IsEnabled="{Binding IsThresholdEnabled}"
+                                    Padding="8,4"
+                                    FontSize="11.5"
+                                    ToolTip.Tip="严格档（97%）：仅匹配近无损转码、去元数据或重命名的同源图片" />
+                            <Button Content="92%"
+                                    Command="{Binding SetPresetThresholdCommand}"
+                                    CommandParameter="92"
+                                    IsEnabled="{Binding IsThresholdEnabled}"
+                                    Padding="8,4"
+                                    FontSize="11.5"
+                                    ToolTip.Tip="标准推荐档（92%）：兼顾跨格式转换（WebP/JXL/AVIF）、尺寸缩放与压缩" />
+                            <Button Content="85%"
+                                    Command="{Binding SetPresetThresholdCommand}"
+                                    CommandParameter="85"
+                                    IsEnabled="{Binding IsThresholdEnabled}"
+                                    Padding="8,4"
+                                    FontSize="11.5"
+                                    ToolTip.Tip="宽松档（85%）：可检出连拍微调、轻度裁剪或带小水印的相似图片" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 第二行：默认保留推荐（与上一行算法下拉框严格等宽对齐） | 扫描与防误判复选框 + 批量勾选图标 -->
+                    <Grid Grid.Row="1"
+                          ColumnDefinitions="68,292,22,Auto,Auto,*,Auto"
+                          VerticalAlignment="Center">
+                        <TextBlock Grid.Column="0"
+                                   Text="默认推荐"
+                                   FontWeight="SemiBold"
+                                   FontSize="12.5"
+                                   VerticalAlignment="Center" />
+
+                        <ComboBox Grid.Column="1"
+                                  ItemsSource="{Binding KeepStrategies}"
+                                  SelectedItem="{Binding SelectedKeepStrategy}"
+                                  IsEnabled="{Binding IsIdle}"
+                                  HorizontalAlignment="Stretch"
+                                  VerticalAlignment="Center"
+                                  ToolTip.Tip="{Binding SelectedKeepStrategy.Description}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="models:KeepStrategyOption">
+                                    <TextBlock Text="{Binding Name}" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+
+                        <Border Grid.Column="2"
+                                Width="1"
+                                Height="18"
+                                HorizontalAlignment="Center"
+                                Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
+
+                        <CheckBox Grid.Column="3"
+                                  Content="包含子文件夹"
+                                  IsChecked="{Binding IncludeSubdirectories}"
+                                  IsEnabled="{Binding IsIdle}"
+                                  Margin="0,0,18,0"
+                                  VerticalAlignment="Center"
+                                  ToolTip.Tip="递归扫描所有已导入文件夹的子目录" />
+
+                        <CheckBox Grid.Column="4"
+                                  Content="宽高比保护"
+                                  IsChecked="{Binding AspectRatioGuard}"
+                                  IsEnabled="{Binding IsThresholdEnabled}"
+                                  VerticalAlignment="Center"
+                                  ToolTip.Tip="防止横图与竖图在缩放到固定网格后偶然碰撞哈希产生误报" />
+
+                        <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button Classes="icon-btn-sm"
+                                    Command="{Binding ReapplyRecommendationCommand}"
+                                    ToolTip.Tip="按当前推荐规则重新勾选所有检测结果">
+                                <PathIcon Data="{StaticResource IconSparkle}" Width="13" Height="13" />
+                            </Button>
+                            <Button Classes="icon-btn-sm"
+                                    Command="{Binding KeepAllImagesCommand}"
+                                    ToolTip.Tip="将当前所有检测结果全部勾选为保留">
+                                <PathIcon Data="{StaticResource IconCheckmark}" Width="13" Height="13" />
+                            </Button>
+                        </StackPanel>
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <!-- 3. 扫描进度条 -->
+            <ProgressBar Grid.Row="2"
+                         Minimum="0"
+                         Maximum="100"
+                         Height="3"
+                         Value="{Binding ScanProgressPercent}"
+                         IsIndeterminate="{Binding IsProgressIndeterminate}"
+                         IsVisible="{Binding IsScanning}" />
+
+            <!-- 4. 主体结果列表 + 对比预览抽屉 -->
+            <Grid Grid.Row="3" RowDefinitions="*,Auto" RowSpacing="6">
+
+                <!-- 空状态 / 引导页 -->
+                <Border Grid.Row="0"
+                        Background="{DynamicResource CardBackgroundFillColorSecondaryBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        IsVisible="{Binding ShowEmptyState}">
+                    <StackPanel HorizontalAlignment="Center"
+                                VerticalAlignment="Center"
+                                Spacing="8"
+                                MaxWidth="500">
+                        <PathIcon Data="{StaticResource IconImageAdd}"
+                                  Width="38"
+                                  Height="38"
+                                  Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                  HorizontalAlignment="Center" />
+                        <TextBlock Text="{Binding EmptyStateTitle}"
+                                   FontSize="16"
+                                   FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="{Binding EmptyStateSubtitle}"
+                                   FontSize="12.5"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   TextAlignment="Center"
+                                   HorizontalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,4,0,0">
+                            <Button Classes="icon-btn"
+                                    Click="OnAddFoldersClick"
+                                    IsEnabled="{Binding IsIdle}"
+                                    ToolTip.Tip="选择要检查的图片文件夹">
+                                <PathIcon Data="{StaticResource IconFolderAdd}" Width="16" Height="16" />
+                            </Button>
+                            <Button Classes="icon-btn"
+                                    Click="OnAddImagesClick"
+                                    IsEnabled="{Binding IsIdle}"
+                                    ToolTip.Tip="选择多张图片进行检查">
+                                <PathIcon Data="{StaticResource IconImageAdd}" Width="16" Height="16" />
+                            </Button>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- 虚拟化重复组逐行列表（每行展示同一组重复/相似图片） -->
+                <ItemsControl Grid.Row="0"
+                              ItemsSource="{Binding DuplicateGroups}"
+                              IsVisible="{Binding HasResults}">
+                    <ItemsControl.Template>
+                        <ControlTemplate>
+                            <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <ItemsPresenter />
+                            </ScrollViewer>
+                        </ControlTemplate>
+                    </ItemsControl.Template>
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate>
+                            <VirtualizingStackPanel />
+                        </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="vm:DuplicateGroupViewModel">
+                            <Border Background="{DynamicResource LayerFillColorDefaultBrush}"
+                                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Margin="0,0,0,8"
+                                    Padding="10,7">
+                                <StackPanel Spacing="6">
+                                    <!-- 行标题栏：左侧统计信息，右上角「删除」与「忽略」纯图标按钮 -->
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding GroupTitle}"
+                                                       FontWeight="Bold"
+                                                       FontSize="13"
+                                                       VerticalAlignment="Center" />
+
+                                            <Border Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                                                    CornerRadius="4"
+                                                    Padding="6,1.5">
+                                                <TextBlock Text="{Binding CountBadgeText}"
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                                            </Border>
+
+                                            <Border Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                                                    CornerRadius="4"
+                                                    Padding="7,1.5"
+                                                    IsVisible="{Binding HasNoKeepWarning}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <PathIcon Data="{StaticResource IconWarning}"
+                                                              Width="11"
+                                                              Height="11"
+                                                              Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                                                    <TextBlock Text="本行未勾选任何保留图片，删除时整组都将移入回收站！"
+                                                               FontSize="11"
+                                                               FontWeight="SemiBold" />
+                                                </StackPanel>
+                                            </Border>
+
+                                            <TextBlock Text="{Binding StatsText}"
+                                                       IsVisible="{Binding !HasNoKeepWarning}"
+                                                       FontSize="11.5"
+                                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+
+                                        <!-- 右上角两个纯图标按钮：删除（移走未勾选项） + 忽略（全部保留并移除此行） -->
+                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                            <Button Classes="icon-btn-sm"
+                                                    Command="{Binding DeleteUncheckedInGroupCommand}"
+                                                    ToolTip.Tip="删除：将本行未勾选的图片移至回收站">
+                                                <PathIcon Data="{StaticResource IconDelete}" Width="13" Height="13" />
+                                            </Button>
+
+                                            <Button Classes="icon-btn-sm"
+                                                    Command="{Binding IgnoreGroupCommand}"
+                                                    ToolTip.Tip="忽略：不管此组重复（保留全部图片并从列表移除）">
+                                                <PathIcon Data="{StaticResource IconIgnore}" Width="13" Height="13" />
+                                            </Button>
+                                        </StackPanel>
+                                    </Grid>
+
+                                    <!-- 同行横向排列所有相同/相似图片卡片（紧凑纵向高度） -->
+                                    <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                                  VerticalScrollBarVisibility="Disabled">
+                                        <ItemsControl ItemsSource="{Binding Items}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Orientation="Horizontal" Spacing="8" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="vm:DuplicateItemViewModel">
+                                                    <Border Width="228"
+                                                            Padding="8,6"
+                                                            Classes="dup-card"
+                                                            Classes.keep="{Binding IsKeep}"
+                                                            Classes.recycle="{Binding IsMarkedForRecycle}"
+                                                            ToolTip.Tip="{Binding CardToolTipText}"
+                                                            AttachedToVisualTree="OnDuplicateCardAttached">
+                                                        <StackPanel Spacing="4">
+                                                            <!-- 顶部勾选保留框与推荐标签 -->
+                                                            <Grid ColumnDefinitions="*,Auto">
+                                                                <CheckBox Grid.Column="0"
+                                                                          IsChecked="{Binding IsKeep}"
+                                                                          Content="{Binding KeepStatusText}"
+                                                                          FontWeight="SemiBold"
+                                                                          FontSize="12"
+                                                                          MinHeight="22"
+                                                                          ToolTip.Tip="勾选以保留此图片；取消勾选将在删除时移至回收站" />
+                                                                <Border Grid.Column="1"
+                                                                        Background="{DynamicResource SystemFillColorSuccessBackgroundBrush}"
+                                                                        CornerRadius="4"
+                                                                        Padding="5,1"
+                                                                        VerticalAlignment="Center"
+                                                                        IsVisible="{Binding IsRecommended}"
+                                                                        ToolTip.Tip="根据当前推荐规则自动选出的最优版本">
+                                                                    <TextBlock Text="推荐"
+                                                                               FontSize="10.5"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{DynamicResource SystemFillColorSuccessBrush}" />
+                                                                </Border>
+                                                            </Grid>
+
+                                                            <!-- 缩略图区域 -->
+                                                            <Button Command="{Binding InspectPreviewCommand}"
+                                                                    Padding="0"
+                                                                    BorderThickness="0"
+                                                                    Background="Transparent"
+                                                                    HorizontalAlignment="Stretch"
+                                                                    ToolTip.Tip="点击打开双图高清并排对比预览">
+                                                                <Border Width="210"
+                                                                        Height="120"
+                                                                        CornerRadius="5"
+                                                                        ClipToBounds="True"
+                                                                        Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}">
+                                                                    <Grid>
+                                                                        <TextBlock Text="加载中…"
+                                                                                   FontSize="11"
+                                                                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                                                                   HorizontalAlignment="Center"
+                                                                                   VerticalAlignment="Center"
+                                                                                   IsVisible="{Binding IsThumbnailLoading}" />
+
+                                                                        <Image Source="{Binding Thumbnail}"
+                                                                               Stretch="Uniform"
+                                                                               HorizontalAlignment="Center"
+                                                                               VerticalAlignment="Center" />
+
+                                                                        <!-- 左上角格式徽标 -->
+                                                                        <Border HorizontalAlignment="Left"
+                                                                                VerticalAlignment="Top"
+                                                                                Margin="5"
+                                                                                CornerRadius="3"
+                                                                                Padding="4,1.5"
+                                                                                Background="#B8000000">
+                                                                            <TextBlock Text="{Binding FormatBadge}"
+                                                                                       Foreground="White"
+                                                                                       FontSize="10"
+                                                                                       FontWeight="Bold" />
+                                                                        </Border>
+
+                                                                        <!-- 右下角相似度徽标 -->
+                                                                        <Border HorizontalAlignment="Right"
+                                                                                VerticalAlignment="Bottom"
+                                                                                Margin="5"
+                                                                                CornerRadius="3"
+                                                                                Padding="5,1.5"
+                                                                                Background="#B8000000">
+                                                                            <TextBlock Text="{Binding SimilarityBadgeText}"
+                                                                                       Foreground="White"
+                                                                                       FontSize="10" />
+                                                                        </Border>
+                                                                    </Grid>
+                                                                </Border>
+                                                            </Button>
+
+                                                            <!-- 文件名 -->
+                                                            <TextBlock Text="{Binding FileName}"
+                                                                       FontWeight="Medium"
+                                                                       FontSize="12"
+                                                                       TextTrimming="CharacterEllipsis" />
+
+                                                            <!-- 分辨率+体积 + 右侧三个纯图标按钮同处一行 -->
+                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4" VerticalAlignment="Center">
+                                                                <TextBlock Grid.Column="0"
+                                                                           Text="{Binding CompactSpecText}"
+                                                                           FontWeight="SemiBold"
+                                                                           FontSize="11"
+                                                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           VerticalAlignment="Center" />
+
+                                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                                                                    <Button Classes="icon-btn-sm"
+                                                                            Width="24"
+                                                                            Height="24"
+                                                                            Command="{Binding InspectPreviewCommand}"
+                                                                            ToolTip.Tip="大图并排对比预览">
+                                                                        <PathIcon Data="{StaticResource IconEye}" Width="11.5" Height="11.5" />
+                                                                    </Button>
+                                                                    <Button Classes="icon-btn-sm"
+                                                                            Width="24"
+                                                                            Height="24"
+                                                                            Command="{Binding RevealInExplorerCommand}"
+                                                                            ToolTip.Tip="在资源管理器中定位文件">
+                                                                        <PathIcon Data="{StaticResource IconFolderOpen}" Width="11.5" Height="11.5" />
+                                                                    </Button>
+                                                                    <Button Classes="icon-btn-sm"
+                                                                            Width="24"
+                                                                            Height="24"
+                                                                            Command="{Binding OpenExternalCommand}"
+                                                                            ToolTip.Tip="使用系统默认程序打开">
+                                                                        <PathIcon Data="{StaticResource IconOpenExternal}" Width="11.5" Height="11.5" />
+                                                                    </Button>
+                                                                </StackPanel>
+                                                            </Grid>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+
+                <!-- 双图高清并排对比抽屉面板 -->
+                <Border Grid.Row="1"
+                        Height="236"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10,8"
+                        IsVisible="{Binding IsPreviewOpen}">
+                    <Grid RowDefinitions="Auto,*" RowSpacing="6">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                <TextBlock Text="细节对比预览" FontWeight="Bold" FontSize="13" />
+                                <TextBlock Text="正在解码高清预览图…"
+                                           FontSize="11.5"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           IsVisible="{Binding IsPreviewLoading}" />
+                            </StackPanel>
+                            <Button Grid.Column="1"
+                                    Classes="icon-btn-sm"
+                                    Command="{Binding ClosePreviewCommand}"
+                                    ToolTip.Tip="关闭预览面板">
+                                <PathIcon Data="{StaticResource IconDismiss}" Width="11" Height="11" />
+                            </Button>
+                        </Grid>
+
+                        <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="10">
+                            <!-- 左侧：基准/推荐图 -->
+                            <Border Grid.Column="0"
+                                    Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
+                                    CornerRadius="6"
+                                    Padding="8,6"
+                                    IsVisible="{Binding PreviewLeftItem, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <Grid ColumnDefinitions="200,*" ColumnSpacing="10">
+                                    <Image Grid.Column="0"
+                                           Source="{Binding PreviewLeftBitmap}"
+                                           Stretch="Uniform" />
+                                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                        <CheckBox IsChecked="{Binding PreviewLeftItem.IsKeep}"
+                                                  Content="勾选保留此图"
+                                                  FontWeight="SemiBold"
+                                                  FontSize="12" />
+                                        <TextBlock Text="{Binding PreviewLeftItem.FileName}"
+                                                   FontWeight="Bold"
+                                                   FontSize="12.5"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding PreviewLeftItem.CompactSpecText}" FontSize="12" />
+                                        <TextBlock Text="{Binding PreviewLeftItem.FilePath}"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   MaxLines="3" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- 右侧：当前对比图 -->
+                            <Border Grid.Column="1"
+                                    Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
+                                    CornerRadius="6"
+                                    Padding="8,6"
+                                    IsVisible="{Binding PreviewRightItem, Converter={x:Static ObjectConverters.IsNotNull}}">
+                                <Grid ColumnDefinitions="200,*" ColumnSpacing="10">
+                                    <Image Grid.Column="0"
+                                           Source="{Binding PreviewRightBitmap}"
+                                           Stretch="Uniform" />
+                                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                        <CheckBox IsChecked="{Binding PreviewRightItem.IsKeep}"
+                                                  Content="勾选保留此图"
+                                                  FontWeight="SemiBold"
+                                                  FontSize="12" />
+                                        <TextBlock Text="{Binding PreviewRightItem.FileName}"
+                                                   FontWeight="Bold"
+                                                   FontSize="12.5"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding PreviewRightItem.CompactSpecText}" FontSize="12" />
+                                        <TextBlock Text="{Binding PreviewRightItem.SimilarityBadgeText}"
+                                                   FontSize="11.5"
+                                                   Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
+                                        <TextBlock Text="{Binding PreviewRightItem.FilePath}"
+                                                   FontSize="11"
+                                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   MaxLines="2" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </Grid>
+                </Border>
+            </Grid>
+
+            <!-- 5. 紧凑底栏（实时状态 + 全局汇总 + 批量移入回收站纯图标按钮） -->
+            <Border Grid.Row="4"
+                    Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="12,5">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0"
+                               Text="{Binding StatusMessage}"
+                               FontSize="12"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding FooterSummaryText}"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               VerticalAlignment="Center" />
+
+                    <Button Grid.Column="2"
+                            Classes="icon-btn accent"
+                            Command="{Binding RequestRecycleCommand}"
+                            ToolTip.Tip="{Binding RecycleButtonText}">
+                        <PathIcon Data="{StaticResource IconDelete}" Width="15" Height="15" />
+                    </Button>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 移入系统回收站二次确认弹窗遮罩 -->
+        <Border Background="{DynamicResource SmokeFillColorDefaultBrush}"
+                IsVisible="{Binding IsConfirmRecycleOpen}">
+            <Border Width="460"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Center"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseAltBrush}"
+                    BorderBrush="{DynamicResource SurfaceStrokeColorFlyoutBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="20,18">
+                <StackPanel Spacing="12">
+                    <TextBlock Text="确认移至回收站"
+                               FontSize="16"
+                               FontWeight="Bold" />
+
+                    <TextBlock Text="{Binding ConfirmRecycleSummary}"
+                               FontSize="12.5"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+
+                    <Border Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                            CornerRadius="6"
+                            Padding="10,8"
+                            IsVisible="{Binding HasConfirmRecycleWarning}">
+                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                            <PathIcon Grid.Column="0"
+                                      Data="{StaticResource IconWarning}"
+                                      Width="16"
+                                      Height="16"
+                                      Foreground="{DynamicResource SystemFillColorCautionBrush}"
+                                      VerticalAlignment="Top"
+                                      Margin="0,2,0,0" />
+                            <TextBlock Grid.Column="1"
+                                       Text="{Binding ConfirmRecycleWarning}"
+                                       FontSize="12"
+                                       FontWeight="Medium"
+                                       TextWrapping="Wrap" />
+                        </Grid>
+                    </Border>
+
+                    <StackPanel Orientation="Horizontal"
+                                HorizontalAlignment="Right"
+                                Spacing="8"
+                                Margin="0,2,0,0">
+                        <Button Classes="icon-btn"
+                                Command="{Binding CancelConfirmRecycleCommand}"
+                                IsEnabled="{Binding !IsRecycling}"
+                                ToolTip.Tip="取消操作">
+                            <PathIcon Data="{StaticResource IconDismiss}" Width="14" Height="14" />
+                        </Button>
+                        <Button Classes="icon-btn accent"
+                                Command="{Binding ConfirmRecycleCommand}"
+                                ToolTip.Tip="确认将未勾选图片移至系统回收站">
+                            <PathIcon Data="{StaticResource IconCheckmark}" Width="15" Height="15" />
+                        </Button>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </Border>
+    </Grid>
+</Window>

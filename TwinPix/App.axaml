@@ -1,0 +1,69 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="TwinPix.App"
+             RequestedThemeVariant="Default">
+    <!-- "Default" ThemeVariant follows system theme variant. "Dark" or "Light" are other available options. -->
+
+    <Application.Resources>
+        <!-- Fluent 2 零反射矢量图标资源（100% 兼容 NativeAOT） -->
+        <StreamGeometry x:Key="IconImageAdd">M4.5 3A2.5 2.5 0 0 0 2 5.5v11A2.5 2.5 0 0 0 4.5 19h8.2a5.5 5.5 0 0 1-.65-1.5H4.5a1 1 0 0 1-.99-.86L7.6 12.5a1.25 1.25 0 0 1 1.77 0l2.13 2.13a5.5 5.5 0 0 1 2.15-1.93l-.88-.88a1.25 1.25 0 0 1 1.77-1.77l1.03 1.03c.45-.05.92-.08 1.43-.08.34 0 .67.03 1 .09V5.5A2.5 2.5 0 0 0 15.5 3h-11Zm11 1.5a1 1 0 0 1 1 1v4.78a2.75 2.75 0 0 0-3.8-.03l-.55.55-1.72-1.72a2.75 2.75 0 0 0-3.89 0L3.5 12.12V5.5a1 1 0 0 1 1-1h11ZM13.5 8a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM22 17.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-4-2a.5.5 0 0 0-1 0V17h-1.5a.5.5 0 0 0 0 1H17v1.5a.5.5 0 0 0 1 0V18h1.5a.5.5 0 0 0 0-1H18v-1.5Z</StreamGeometry>
+        <StreamGeometry x:Key="IconFolderAdd">M4.5 4A2.5 2.5 0 0 0 2 6.5v11A2.5 2.5 0 0 0 4.5 20h8.18a5.5 5.5 0 0 1-.56-1.5H4.5a1 1 0 0 1-1-1V9.5h17v1.68c.53.15 1.04.37 1.5.66V8.5A2.5 2.5 0 0 0 19.5 6h-7.88L9.56 4.44A1.5 1.5 0 0 0 8.5 4h-4Zm0 1.5h4l1.56 1.17V8H3.5V6.5a1 1 0 0 1 1-1ZM22 17.5a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-4-2a.5.5 0 0 0-1 0V17h-1.5a.5.5 0 0 0 0 1H17v1.5a.5.5 0 0 0 1 0V18h1.5a.5.5 0 0 0 0-1H18v-1.5Z</StreamGeometry>
+        <StreamGeometry x:Key="IconPlay">M5 4.77a1.75 1.75 0 0 1 2.66-1.49l11.5 7.23a1.75 1.75 0 0 1 0 2.98l-11.5 7.23A1.75 1.75 0 0 1 5 19.23V4.77Z</StreamGeometry>
+        <StreamGeometry x:Key="IconStop">M6.25 4.5A1.75 1.75 0 0 0 4.5 6.25v11.5c0 .97.78 1.75 1.75 1.75h11.5a1.75 1.75 0 0 0 1.75-1.75V6.25a1.75 1.75 0 0 0-1.75-1.75H6.25Z</StreamGeometry>
+        <StreamGeometry x:Key="IconDelete">M10 3h4a2 2 0 0 1 2 2h4.25a.75.75 0 0 1 0 1.5H19.4l-.86 12.14A2.5 2.5 0 0 1 16.05 21H7.95a2.5 2.5 0 0 1-2.49-2.36L4.6 6.5H3.75a.75.75 0 0 1 0-1.5H8a2 2 0 0 1 2-2Zm4 1.5h-4a.5.5 0 0 0-.5.5h5a.5.5 0 0 0-.5-.5ZM6.1 6.5l.85 12.03a1 1 0 0 0 1 .97h8.1a1 1 0 0 0 1-.97L17.9 6.5H6.1Zm3.9 2.75c.41 0 .75.34.75.75v6a.75.75 0 0 1-1.5 0v-6c0-.41.34-.75.75-.75Zm4 0c.41 0 .75.34.75.75v6a.75.75 0 0 1-1.5 0v-6c0-.41.34-.75.75-.75Z</StreamGeometry>
+        <StreamGeometry x:Key="IconSparkle">M11.18 2.65a.9.9 0 0 1 1.64 0l1.72 3.85c.14.31.39.56.7.7l3.85 1.72a.9.9 0 0 1 0 1.64l-3.85 1.72a1.25 1.25 0 0 0-.7.7l-1.72 3.85a.9.9 0 0 1-1.64 0l-1.72-3.85a1.25 1.25 0 0 0-.7-.7L4.91 10.56a.9.9 0 0 1 0-1.64l3.85-1.72c.31-.14.56-.39.7-.7l1.72-3.85ZM18.5 15a.6.6 0 0 1 1.1 0l.75 1.65.18.18 1.65.75a.6.6 0 0 1 0 1.1l-1.65.75-.18.18-.75 1.65a.6.6 0 0 1-1.1 0l-.75-1.65-.18-.18-1.65-.75a.6.6 0 0 1 0-1.1l1.65-.75.18-.18.75-1.65Z</StreamGeometry>
+        <StreamGeometry x:Key="IconEye">M12 5c4.8 0 8.87 2.91 10.42 7.03a1.55 1.55 0 0 1 0 .94C20.87 17.09 16.8 20 12 20s-8.87-2.91-10.42-7.03a1.55 1.55 0 0 1 0-.94C3.13 7.91 7.2 5 12 5Zm0 1.5c-4.12 0-7.63 2.48-9.01 6C4.37 16.02 7.88 18.5 12 18.5s7.63-2.48 9.01-6c-1.38-3.52-4.89-6-9.01-6Zm0 2.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7Zm0 1.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4Z</StreamGeometry>
+        <StreamGeometry x:Key="IconFolderOpen">M4.5 4A2.5 2.5 0 0 0 2 6.5v11A2.5 2.5 0 0 0 4.5 20h14.75a2.25 2.25 0 0 0 2.16-1.63l1.53-5.37A2 2 0 0 0 21.02 10.5H19.5V8.5A2.5 2.5 0 0 0 17 6h-5.38L9.56 4.44A1.5 1.5 0 0 0 8.5 4h-4Zm0 1.5h4l1.88 1.42c.26.2.58.3.9.3H17a1 1 0 0 1 1 1v2.28H6.72a2.25 2.25 0 0 0-2.16 1.63L3.5 15.85V6.5a1 1 0 0 1 1-1Zm2.22 6.5h14.3a.5.5 0 0 1 .48.64l-1.53 5.36a.75.75 0 0 1-.72.55H4.83l1.41-5.94a.75.75 0 0 1 .48-.61Z</StreamGeometry>
+        <StreamGeometry x:Key="IconOpenExternal">M14.75 3a.75.75 0 0 0 0 1.5h3.69l-7.22 7.22a.75.75 0 1 0 1.06 1.06l7.22-7.22v3.69a.75.75 0 0 0 1.5 0V3.75A.75.75 0 0 0 20.25 3h-5.5ZM6.5 5A2.5 2.5 0 0 0 4 7.5v10A2.5 2.5 0 0 0 6.5 20h10a2.5 2.5 0 0 0 2.5-2.5v-4.75a.75.75 0 0 0-1.5 0v4.75a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1h4.75a.75.75 0 0 0 0-1.5H6.5Z</StreamGeometry>
+        <StreamGeometry x:Key="IconDismiss">M5.22 5.22a.75.75 0 0 1 1.06 0L12 10.94l5.72-5.72a.75.75 0 1 1 1.06 1.06L13.06 12l5.72 5.72a.75.75 0 1 1-1.06 1.06L12 13.06l-5.72 5.72a.75.75 0 0 1-1.06-1.06L10.94 12 5.22 6.28a.75.75 0 0 1 0-1.06Z</StreamGeometry>
+        <StreamGeometry x:Key="IconWarning">M10.9 3.45a1.25 1.25 0 0 1 2.2 0l8.25 15.25A1.25 1.25 0 0 1 20.25 20.5H3.75a1.25 1.25 0 0 1-1.1-1.8l8.25-15.25ZM12 8.25a.75.75 0 0 0-.75.75v4.5a.75.75 0 0 0 1.5 0V9a.75.75 0 0 0-.75-.75Zm0 8.5a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z</StreamGeometry>
+        <StreamGeometry x:Key="IconOptions">M17.25 4a.75.75 0 0 1 .75.75V6h2.25a.75.75 0 0 1 0 1.5H18v1.25a.75.75 0 0 1-1.5 0v-4A.75.75 0 0 1 17.25 4ZM3.75 6h10.5a.75.75 0 0 1 0 1.5H3.75a.75.75 0 0 1 0-1.5Zm4.5 3.25a.75.75 0 0 1 .75.75v4a.75.75 0 0 1-1.5 0v-1.25H3.75a.75.75 0 0 1 0-1.5H7.5V10a.75.75 0 0 1 .75-.75Zm3 2h9a.75.75 0 0 1 0 1.5h-9a.75.75 0 0 1 0-1.5Zm4.5 3.25a.75.75 0 0 1 .75.75v1.25h3.75a.75.75 0 0 1 0 1.5H16.5v1.25a.75.75 0 0 1-1.5 0v-4a.75.75 0 0 1 .75-.75ZM3.75 16.5h9.5a.75.75 0 0 1 0 1.5h-9.5a.75.75 0 0 1 0-1.5Z</StreamGeometry>
+        <StreamGeometry x:Key="IconIgnore">M2.22 2.22a.75.75 0 0 1 1.06 0l18.5 18.5a.75.75 0 0 1-1.06 1.06l-2.66-2.66A11.35 11.35 0 0 1 12 20.5c-4.8 0-8.87-2.91-10.42-7.03a1.55 1.55 0 0 1 0-.94c.95-2.54 2.86-4.64 5.3-5.9L2.22 3.28a.75.75 0 0 1 0-1.06Zm5.76 5.76C6.02 9.04 4.49 10.78 3.69 13c1.38 3.52 4.89 6 9.01 6 1.53 0 2.98-.35 4.26-.98l-2.06-2.06a3.5 3.5 0 0 1-4.84-4.84L7.98 7.98Zm3.16 3.16a2 2 0 0 0 2.72 2.72l-2.72-2.72ZM12 5.5c4.8 0 8.87 2.91 10.42 7.03.13.3.13.64 0 .94a11.7 11.7 0 0 1-2.07 3.36l-1.07-1.07c.74-.81 1.33-1.75 1.73-2.76-1.38-3.52-4.89-6-9.01-6-.82 0-1.62.1-2.38.3L8.45 6.13A11.55 11.55 0 0 1 12 5.5Zm0 4a3.5 3.5 0 0 1 3.47 3.05l-1.63-1.63a2 2 0 0 0-.42-.07l-1.35-1.35h-.07Z</StreamGeometry>
+        <StreamGeometry x:Key="IconClearAll">M3.75 5.5a.75.75 0 0 0 0 1.5h11.5a.75.75 0 0 0 0-1.5H3.75Zm0 4.5a.75.75 0 0 0 0 1.5h7.5a.75.75 0 0 0 0-1.5h-7.5Zm0 4.5a.75.75 0 0 0 0 1.5h5.5a.75.75 0 0 0 0-1.5h-5.5Zm11.47-1.28a.75.75 0 0 1 1.06 0L18 14.94l1.72-1.72a.75.75 0 1 1 1.06 1.06L19.06 16l1.72 1.72a.75.75 0 1 1-1.06 1.06L18 17.06l-1.72 1.72a.75.75 0 1 1-1.06-1.06L16.94 16l-1.72-1.72a.75.75 0 0 1 0-1.06Z</StreamGeometry>
+        <StreamGeometry x:Key="IconCheckmark">M19.78 5.22a.75.75 0 0 1 0 1.06l-9.75 9.75a.75.75 0 0 1-1.06 0l-4.75-4.75a.75.75 0 1 1 1.06-1.06L9.5 14.44l9.22-9.22a.75.75 0 0 1 1.06 0Z</StreamGeometry>
+    </Application.Resources>
+
+    <Application.Styles>
+        <Fluent2Theme />
+
+        <Style Selector="Button.icon-btn">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+
+        <Style Selector="ToggleButton.icon-btn">
+            <Setter Property="Width" Value="32" />
+            <Setter Property="Height" Value="32" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+
+        <Style Selector="Button.icon-btn-sm">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+
+        <Style Selector="Border.dup-card">
+            <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+
+        <Style Selector="Border.dup-card.keep">
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+            <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+        </Style>
+
+        <Style Selector="Border.dup-card.recycle">
+            <Setter Property="Opacity" Value="0.88" />
+        </Style>
+    </Application.Styles>
+</Application>
