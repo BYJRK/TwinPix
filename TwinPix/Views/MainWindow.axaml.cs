@@ -25,6 +25,25 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DropEvent, OnWindowDrop);
     }
 
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && DataContext is MainViewModel vm)
+        {
+            if (vm.IsPreviewFullScreen)
+            {
+                vm.ExitPreviewFullScreenCommand.Execute(null);
+                e.Handled = true;
+            }
+            else if (vm.IsPreviewOpen)
+            {
+                vm.ClosePreviewCommand.Execute(null);
+                e.Handled = true;
+            }
+        }
+
+        base.OnKeyDown(e);
+    }
+
     private async void OnAddImagesClick(object? sender, RoutedEventArgs e)
     {
         if (DataContext is not MainViewModel vm || !vm.IsIdle)

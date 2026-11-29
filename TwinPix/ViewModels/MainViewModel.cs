@@ -124,6 +124,9 @@ public sealed partial class MainViewModel : ObservableObject
     public partial bool IsPreviewOpen { get; set; }
 
     [ObservableProperty]
+    public partial bool IsPreviewFullScreen { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasComparisonPair))]
     public partial DuplicateItemViewModel? PreviewLeftItem { get; set; }
 
@@ -582,6 +585,7 @@ public sealed partial class MainViewModel : ObservableObject
         PreviewLeftBitmap = left.Thumbnail;
         PreviewRightBitmap = right?.Thumbnail;
         IsPreviewOpen = true;
+        IsPreviewFullScreen = false;
         IsPreviewLoading = true;
 
         try
@@ -621,10 +625,73 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
+    private async Task EnterPreviewFullScreen()
+    {
+        if (!IsPreviewOpen || PreviewLeftItem is null)
+        {
+            return;
+        }
+
+        _previewCts?.Cancel();
+        _previewCts?.Dispose();
+        _previewCts = new CancellationTokenSource();
+        CancellationToken ct = _previewCts.Token;
+
+        DuplicateItemViewModel left = PreviewLeftItem;
+        DuplicateItemViewModel? right = PreviewRightItem;
+        IsPreviewFullScreen = true;
+        IsPreviewLoading = true;
+
+        try
+        {
+            Task<WriteableBitmap?> leftTask = ThumbnailLoader.LoadLargePreviewAsync(left.FilePath, 2560, ct);
+            Task<WriteableBitmap?>? rightTask = right is not null
+                ? ThumbnailLoader.LoadLargePreviewAsync(right.FilePath, 2560, ct)
+                : null;
+
+            WriteableBitmap? leftBmp = await leftTask;
+            WriteableBitmap? rightBmp = rightTask is not null ? await rightTask : null;
+
+            if (!ct.IsCancellationRequested)
+            {
+                if (leftBmp is not null)
+                {
+                    PreviewLeftBitmap = leftBmp;
+                }
+
+                if (rightBmp is not null)
+                {
+                    PreviewRightBitmap = rightBmp;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // 切换或退出全屏预览，正常忽略
+        }
+        finally
+        {
+            if (!ct.IsCancellationRequested)
+            {
+                IsPreviewLoading = false;
+            }
+        }
+    }
+
+    [RelayCommand]
+    private void ExitPreviewFullScreen()
+    {
+        _previewCts?.Cancel();
+        IsPreviewFullScreen = false;
+        IsPreviewLoading = false;
+    }
+
+    [RelayCommand]
     private void ClosePreview()
     {
         _previewCts?.Cancel();
         IsPreviewOpen = false;
+        IsPreviewFullScreen = false;
         IsPreviewLoading = false;
         PreviewLeftItem = null;
         PreviewRightItem = null;

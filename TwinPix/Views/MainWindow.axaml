@@ -695,12 +695,18 @@
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                            IsVisible="{Binding IsPreviewLoading}" />
                             </StackPanel>
-                            <Button Grid.Column="1"
-                                    Classes="icon-btn-sm"
-                                    Command="{Binding ClosePreviewCommand}"
-                                    ToolTip.Tip="关闭预览面板">
-                                <PathIcon Data="{StaticResource IconDismiss}" Width="11" Height="11" />
-                            </Button>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                <Button Classes="icon-btn-sm"
+                                        Command="{Binding EnterPreviewFullScreenCommand}"
+                                        ToolTip.Tip="在窗口内全屏查看图片（Esc 退出全屏）">
+                                    <PathIcon Data="{StaticResource IconFullScreen}" Width="11" Height="11" />
+                                </Button>
+                                <Button Classes="icon-btn-sm"
+                                        Command="{Binding ClosePreviewCommand}"
+                                        ToolTip.Tip="关闭预览面板">
+                                    <PathIcon Data="{StaticResource IconDismiss}" Width="11" Height="11" />
+                                </Button>
+                            </StackPanel>
                         </Grid>
 
                         <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="10">
@@ -711,9 +717,15 @@
                                     Padding="8,6"
                                     IsVisible="{Binding PreviewLeftItem, Converter={x:Static ObjectConverters.IsNotNull}}">
                                 <Grid ColumnDefinitions="200,*" ColumnSpacing="10">
-                                    <Image Grid.Column="0"
-                                           Source="{Binding PreviewLeftBitmap}"
-                                           Stretch="Uniform" />
+                                    <Button Grid.Column="0"
+                                            Padding="0"
+                                            BorderThickness="0"
+                                            Background="Transparent"
+                                            Command="{Binding EnterPreviewFullScreenCommand}"
+                                            ToolTip.Tip="在窗口内全屏查看图片">
+                                        <Image Source="{Binding PreviewLeftBitmap}"
+                                               Stretch="Uniform" />
+                                    </Button>
                                     <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                                         <CheckBox IsChecked="{Binding PreviewLeftItem.IsKeep}"
                                                   Content="勾选保留此图"
@@ -740,9 +752,15 @@
                                     Padding="8,6"
                                     IsVisible="{Binding PreviewRightItem, Converter={x:Static ObjectConverters.IsNotNull}}">
                                 <Grid ColumnDefinitions="200,*" ColumnSpacing="10">
-                                    <Image Grid.Column="0"
-                                           Source="{Binding PreviewRightBitmap}"
-                                           Stretch="Uniform" />
+                                    <Button Grid.Column="0"
+                                            Padding="0"
+                                            BorderThickness="0"
+                                            Background="Transparent"
+                                            Command="{Binding EnterPreviewFullScreenCommand}"
+                                            ToolTip.Tip="在窗口内全屏查看图片">
+                                        <Image Source="{Binding PreviewRightBitmap}"
+                                               Stretch="Uniform" />
+                                    </Button>
                                     <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                                         <CheckBox IsChecked="{Binding PreviewRightItem.IsKeep}"
                                                   Content="勾选保留此图"
@@ -799,6 +817,131 @@
                 </Grid>
             </Border>
         </Grid>
+
+        <!-- 图片在窗口内全屏对比，保留应用窗口而非进入系统全屏模式 -->
+        <Border Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
+                IsVisible="{Binding IsPreviewFullScreen}"
+                Padding="14,12">
+            <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+                <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <TextBlock Text="窗口内全屏细节对比"
+                                   FontSize="15"
+                                   FontWeight="Bold"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="正在加载更高清预览…"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                   IsVisible="{Binding IsPreviewLoading}"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Text="按 Esc 退出全屏"
+                                   FontSize="12"
+                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+                        <Button Classes="icon-btn"
+                                Command="{Binding ExitPreviewFullScreenCommand}"
+                                ToolTip.Tip="退出窗口内全屏，返回预览面板">
+                            <PathIcon Data="{StaticResource IconRestoreScreen}" Width="14" Height="14" />
+                        </Button>
+                        <Button Classes="icon-btn"
+                                Command="{Binding ClosePreviewCommand}"
+                                ToolTip.Tip="关闭图片预览">
+                            <PathIcon Data="{StaticResource IconDismiss}" Width="13" Height="13" />
+                        </Button>
+                    </StackPanel>
+                </Grid>
+
+                <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="12">
+                    <Border Grid.Column="0"
+                            Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            ClipToBounds="True">
+                        <Image Source="{Binding PreviewLeftBitmap}"
+                               Stretch="Uniform"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+                    </Border>
+
+                    <Border Grid.Column="1"
+                            Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            ClipToBounds="True"
+                            IsVisible="{Binding PreviewRightItem, Converter={x:Static ObjectConverters.IsNotNull}}">
+                        <Image Source="{Binding PreviewRightBitmap}"
+                               Stretch="Uniform"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center" />
+                    </Border>
+                </Grid>
+
+                <Grid Grid.Row="2" ColumnDefinitions="*,*" ColumnSpacing="12">
+                    <Border Grid.Column="0"
+                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="7"
+                            Padding="10,7">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <CheckBox Grid.Column="0"
+                                      IsChecked="{Binding PreviewLeftItem.IsKeep}"
+                                      Content="保留"
+                                      FontWeight="SemiBold"
+                                      VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Spacing="2" MinWidth="0">
+                                <TextBlock Text="{Binding PreviewLeftItem.FileName}"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding PreviewLeftItem.FilePath}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="2"
+                                       Text="{Binding PreviewLeftItem.CompactSpecText}"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+
+                    <Border Grid.Column="1"
+                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                            BorderThickness="1"
+                            CornerRadius="7"
+                            Padding="10,7"
+                            IsVisible="{Binding PreviewRightItem, Converter={x:Static ObjectConverters.IsNotNull}}">
+                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <CheckBox Grid.Column="0"
+                                      IsChecked="{Binding PreviewRightItem.IsKeep}"
+                                      Content="保留"
+                                      FontWeight="SemiBold"
+                                      VerticalAlignment="Center" />
+                            <StackPanel Grid.Column="1" Spacing="2" MinWidth="0">
+                                <TextBlock Text="{Binding PreviewRightItem.FileName}"
+                                           FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" />
+                                <TextBlock Text="{Binding PreviewRightItem.FilePath}"
+                                           FontSize="11"
+                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                           TextTrimming="CharacterEllipsis" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="2"
+                                       Text="{Binding PreviewRightItem.CompactSpecText}"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                </Grid>
+            </Grid>
+        </Border>
 
         <!-- 移入系统回收站二次确认弹窗遮罩 -->
         <Border Background="{DynamicResource SmokeFillColorDefaultBrush}"
