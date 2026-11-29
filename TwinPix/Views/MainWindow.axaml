@@ -56,9 +56,9 @@
                         </Button>
 
                         <Button Classes="icon-btn"
-                                Command="{Binding ClearSourcesCommand}"
-                                IsVisible="{Binding HasSources}"
-                                ToolTip.Tip="清空所有已导入的图片和文件夹">
+                                Command="{Binding ResetWorkspaceCommand}"
+                                IsVisible="{Binding HasWorkspaceContent}"
+                                ToolTip.Tip="清空已导入的图片文件及计算结果">
                             <PathIcon Data="{StaticResource IconClearAll}" Width="15" Height="15" />
                         </Button>
                     </StackPanel>
@@ -698,7 +698,7 @@
                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
                                 <Button Classes="icon-btn-sm"
                                         Command="{Binding EnterPreviewFullScreenCommand}"
-                                        ToolTip.Tip="在窗口内全屏查看图片（Esc 退出全屏）">
+                                        ToolTip.Tip="全屏查看">
                                     <PathIcon Data="{StaticResource IconFullScreen}" Width="11" Height="11" />
                                 </Button>
                                 <Button Classes="icon-btn-sm"
@@ -722,7 +722,7 @@
                                             BorderThickness="0"
                                             Background="Transparent"
                                             Command="{Binding EnterPreviewFullScreenCommand}"
-                                            ToolTip.Tip="在窗口内全屏查看图片">
+                                            ToolTip.Tip="全屏查看">
                                         <Image Source="{Binding PreviewLeftBitmap}"
                                                Stretch="Uniform" />
                                     </Button>
@@ -757,7 +757,7 @@
                                             BorderThickness="0"
                                             Background="Transparent"
                                             Command="{Binding EnterPreviewFullScreenCommand}"
-                                            ToolTip.Tip="在窗口内全屏查看图片">
+                                            ToolTip.Tip="全屏查看">
                                         <Image Source="{Binding PreviewRightBitmap}"
                                                Stretch="Uniform" />
                                     </Button>
@@ -825,29 +825,21 @@
             <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="10">
                     <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                        <TextBlock Text="窗口内全屏细节对比"
-                                   FontSize="15"
-                                   FontWeight="Bold"
-                                   VerticalAlignment="Center" />
                         <TextBlock Text="正在加载更高清预览…"
                                    FontSize="12"
                                    Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                    IsVisible="{Binding IsPreviewLoading}"
                                    VerticalAlignment="Center" />
-                        <TextBlock Text="按 Esc 退出全屏"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                   VerticalAlignment="Center" />
                     </StackPanel>
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
                         <Button Classes="icon-btn"
                                 Command="{Binding ExitPreviewFullScreenCommand}"
-                                ToolTip.Tip="退出窗口内全屏，返回预览面板">
+                                ToolTip.Tip="退出全屏">
                             <PathIcon Data="{StaticResource IconRestoreScreen}" Width="14" Height="14" />
                         </Button>
                         <Button Classes="icon-btn"
                                 Command="{Binding ClosePreviewCommand}"
-                                ToolTip.Tip="关闭图片预览">
+                                ToolTip.Tip="关闭预览">
                             <PathIcon Data="{StaticResource IconDismiss}" Width="13" Height="13" />
                         </Button>
                     </StackPanel>

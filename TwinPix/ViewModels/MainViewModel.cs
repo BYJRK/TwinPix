@@ -89,6 +89,7 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RunScanCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelScanCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearSourcesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ResetWorkspaceCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestRecycleCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReapplyRecommendationCommand))]
     [NotifyCanExecuteChangedFor(nameof(KeepAllImagesCommand))]
@@ -98,6 +99,7 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     [NotifyCanExecuteChangedFor(nameof(RunScanCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearSourcesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ResetWorkspaceCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestRecycleCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmRecycleCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReapplyRecommendationCommand))]
@@ -185,6 +187,8 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasSources => Sources.Count > 0;
 
     public bool HasResults => TotalGroupsCount > 0;
+
+    public bool HasWorkspaceContent => HasSources || HasResults;
 
     public bool ShowEmptyState => !IsScanning && TotalGroupsCount == 0;
 
@@ -400,6 +404,50 @@ public sealed partial class MainViewModel : ObservableObject
         Sources.Clear();
         RaiseSourcesChanged();
         StatusMessage = "已清空导入列表";
+    }
+
+    private bool CanResetWorkspace() => IsIdle && (Sources.Count > 0 || DuplicateGroups.Count > 0);
+
+    [RelayCommand(CanExecute = nameof(CanResetWorkspace))]
+    private void ResetWorkspace()
+    {
+        ClosePreview();
+        _previewCts?.Dispose();
+        _previewCts = null;
+
+        _scanCts?.Cancel();
+        _scanCts?.Dispose();
+        _scanCts = null;
+
+        _pendingRecycleScopeGroups = null;
+        IsConfirmRecycleOpen = false;
+        ConfirmRecycleSummary = string.Empty;
+        ConfirmRecycleWarning = string.Empty;
+        HasConfirmRecycleWarning = false;
+
+        _sourcePathSet.Clear();
+        _folderSourceCount = 0;
+        _fileSourceCount = 0;
+        InlineSources.Clear();
+        Sources.Clear();
+        DuplicateGroups.Clear();
+        ThumbnailLoader.Clear();
+
+        IsSettingsExpanded = false;
+        SelectedAlgorithm = AlgorithmOption.All[0];
+        SelectedKeepStrategy = KeepStrategyOption.All[0];
+        IncludeSubdirectories = true;
+        AspectRatioGuard = true;
+        SimilarityThreshold = SelectedAlgorithm.RecommendedThresholdPercent;
+        ScanProgressPercent = 0;
+        IsProgressIndeterminate = false;
+
+        EmptyStateTitle = "导入图片或文件夹以开始查重";
+        EmptyStateSubtitle = "点击上方「添加图片」或「添加文件夹」，也可直接将文件/目录拖入窗口中";
+        StatusMessage = "就绪 · 支持 WebP、JXL、AVIF、HEIC、PNG、JPG、PSD、RAW 等格式";
+
+        RaiseSourcesChanged();
+        UpdateTotals();
     }
 
     [RelayCommand]
@@ -880,8 +928,10 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SourcesSummaryText));
         OnPropertyChanged(nameof(SourcesOverviewBadgeText));
         OnPropertyChanged(nameof(SourcesOverviewToolTip));
+        OnPropertyChanged(nameof(HasWorkspaceContent));
         RunScanCommand.NotifyCanExecuteChanged();
         ClearSourcesCommand.NotifyCanExecuteChanged();
+        ResetWorkspaceCommand.NotifyCanExecuteChanged();
     }
 
     private void UpdateTotals()
@@ -919,6 +969,7 @@ public sealed partial class MainViewModel : ObservableObject
         TotalKeepCount = keep;
         TotalRecycleCount = recycle;
         ZeroKeepWarningGroupCount = zeroKeepGroups;
+        OnPropertyChanged(nameof(HasWorkspaceContent));
 
         if (groups == 0)
         {
@@ -936,6 +987,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         ReapplyRecommendationCommand.NotifyCanExecuteChanged();
         KeepAllImagesCommand.NotifyCanExecuteChanged();
+        ResetWorkspaceCommand.NotifyCanExecuteChanged();
     }
 }
 
