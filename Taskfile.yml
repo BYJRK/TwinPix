@@ -1,0 +1,43 @@
+version: "3"
+
+silent: true
+
+vars:
+  PROJECT: TwinPix/TwinPix.csproj
+  RUNTIME: '{{default "win-x64" .RUNTIME}}'
+
+tasks:
+  default:
+    desc: Build the project in Debug configuration
+    cmds:
+      - task: build
+
+  restore:
+    desc: Restore NuGet packages
+    cmds:
+      - dotnet restore {{.PROJECT}}
+
+  build:
+    desc: Build in Debug configuration
+    cmds:
+      - dotnet build {{.PROJECT}} --configuration Debug
+
+  run:
+    desc: Build and run the application in Debug configuration
+    cmds:
+      - dotnet run --project {{.PROJECT}} --configuration Debug
+
+  watch:
+    desc: Run the application with file watching enabled
+    cmds:
+      - dotnet watch --project {{.PROJECT}} run --configuration Debug
+
+  clean:
+    desc: Clean generated build and publish outputs
+    cmds:
+      - dotnet clean {{.PROJECT}}
+
+  publish-aot:
+    desc: Publish a self-contained NativeAOT build
+    cmds:
+      - dotnet publish {{.PROJECT}} --configuration Release --runtime {{.RUNTIME}} --self-contained true -p:PublishAot=true
