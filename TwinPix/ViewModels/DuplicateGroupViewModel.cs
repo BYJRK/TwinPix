@@ -55,11 +55,9 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
 
     public long ReclaimableBytes => Items.Where(i => !i.IsKeep).Sum(i => i.Record.FileSizeBytes);
 
-    public string CountBadgeText => $"{TotalCount} 张相似";
-
-    public string StatsText => HasNoKeepWarning
-        ? "未保留任何图片！"
-        : $"保留 {KeepCount} · 清理 {RecycleCount}（{ImageFormatCatalog.FormatFileSize(ReclaimableBytes)}）";
+    public string SummaryText => RecycleCount > 0
+        ? $"{TotalCount} 张 · 可释放 {ImageFormatCatalog.FormatFileSize(ReclaimableBytes)}"
+        : $"{TotalCount} 张 · 全部保留";
 
     public DuplicateItemViewModel? AnchorOrRecommendedItem
         => Items.FirstOrDefault(i => i.IsRecommended) ?? Items.FirstOrDefault();
@@ -125,8 +123,7 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
         OnPropertyChanged(nameof(RecycleCount));
         OnPropertyChanged(nameof(HasNoKeepWarning));
         OnPropertyChanged(nameof(ReclaimableBytes));
-        OnPropertyChanged(nameof(CountBadgeText));
-        OnPropertyChanged(nameof(StatsText));
+        OnPropertyChanged(nameof(SummaryText));
         DeleteUncheckedInGroupCommand.NotifyCanExecuteChanged();
     }
 

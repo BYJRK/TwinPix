@@ -16,6 +16,9 @@ namespace TwinPix.ViewModels;
 public sealed partial class MainViewModel : ObservableObject
 {
     private const int MaxInlineChipCandidates = 32;
+    private const uint DrawerPreviewMaxSize = 1200;
+    private const uint FullScreenPreviewMaxSize = 2560;
+    private const string DefaultEmptyStateSubtitle = "也可以直接把文件或文件夹拖进窗口";
 
     private readonly DuplicateScannerService _scanner = new();
     private readonly HashSet<string> _sourcePathSet;
@@ -23,6 +26,7 @@ public sealed partial class MainViewModel : ObservableObject
     private int _fileSourceCount;
     private CancellationTokenSource? _scanCts;
     private CancellationTokenSource? _previewCts;
+    private uint _leftPreviewResolvedSize;
     private IReadOnlyList<DuplicateGroupViewModel>? _pendingRecycleScopeGroups;
 
     public MainViewModel()
@@ -64,6 +68,9 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ThresholdCompactBadgeText))]
     [NotifyPropertyChangedFor(nameof(CompactSettingsSummaryText))]
     [NotifyPropertyChangedFor(nameof(AlgorithmHintText))]
+    [NotifyPropertyChangedFor(nameof(IsPreset97))]
+    [NotifyPropertyChangedFor(nameof(IsPreset92))]
+    [NotifyPropertyChangedFor(nameof(IsPreset85))]
     public partial AlgorithmOption SelectedAlgorithm { get; set; }
 
     [ObservableProperty]
@@ -71,6 +78,9 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ThresholdDisplayText))]
     [NotifyPropertyChangedFor(nameof(ThresholdCompactBadgeText))]
     [NotifyPropertyChangedFor(nameof(CompactSettingsSummaryText))]
+    [NotifyPropertyChangedFor(nameof(IsPreset97))]
+    [NotifyPropertyChangedFor(nameof(IsPreset92))]
+    [NotifyPropertyChangedFor(nameof(IsPreset85))]
     public partial double SimilarityThreshold { get; set; }
 
     [ObservableProperty]
@@ -119,7 +129,7 @@ public sealed partial class MainViewModel : ObservableObject
     public partial string EmptyStateTitle { get; set; } = "导入图片或文件夹以开始查重";
 
     [ObservableProperty]
-    public partial string EmptyStateSubtitle { get; set; } = "点击上方「添加图片」或「添加文件夹」，也可直接将文件/目录拖入窗口中";
+    public partial string EmptyStateSubtitle { get; set; } = DefaultEmptyStateSubtitle;
 
     // 大图对比预览面板状态
     [ObservableProperty]
@@ -130,6 +140,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasComparisonPair))]
+    [NotifyPropertyChangedFor(nameof(CanShiftPreview))]
     public partial DuplicateItemViewModel? PreviewLeftItem { get; set; }
 
     [ObservableProperty]
@@ -177,10 +188,10 @@ public sealed partial class MainViewModel : ObservableObject
     public partial int ZeroKeepWarningGroupCount { get; set; }
 
     [ObservableProperty]
-    public partial string FooterSummaryText { get; set; } = "暂无待处理项";
+    public partial string FooterSummaryText { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial string RecycleButtonText { get; set; } = "将未勾选项移至回收站";
+    public partial string RecycleButtonText { get; set; } = "移至回收站";
 
     public bool IsIdle => !IsScanning && !IsRecycling;
 
@@ -193,6 +204,14 @@ public sealed partial class MainViewModel : ObservableObject
     public bool ShowEmptyState => !IsScanning && TotalGroupsCount == 0;
 
     public bool HasComparisonPair => PreviewLeftItem is not null && PreviewRightItem is not null;
+
+    public bool CanShiftPreview => PreviewLeftItem is { ParentGroup.Items.Count: > 2 };
+
+    public bool IsPreset97 => SelectedAlgorithm.SupportsThreshold && SimilarityThresholdPercent == 97;
+
+    public bool IsPreset92 => SelectedAlgorithm.SupportsThreshold && SimilarityThresholdPercent == 92;
+
+    public bool IsPreset85 => SelectedAlgorithm.SupportsThreshold && SimilarityThresholdPercent == 85;
 
     public bool HasAnyZeroKeepWarning => ZeroKeepWarningGroupCount > 0;
 
@@ -235,9 +254,6 @@ public sealed partial class MainViewModel : ObservableObject
     public string CompactSettingsSummaryText => SelectedAlgorithm.SupportsThreshold
         ? $"{SelectedAlgorithm.Kind} · {SimilarityThresholdPercent}%"
         : "Exact · 100%";
-
-    [RelayCommand]
-    private void ToggleSettings() => IsSettingsExpanded = !IsSettingsExpanded;
 
     public string SourcesSummaryText
     {
@@ -285,7 +301,7 @@ public sealed partial class MainViewModel : ObservableObject
                 ? $"\n…等共 {Sources.Count:N0} 项"
                 : string.Empty;
 
-            return $"{SourcesSummaryText}\n{string.Join('\n', previewLines)}{moreSuffix}\n\n点击可展开完整列表或移除单项";
+            return $"{SourcesSummaryText}\n{string.Join('\n', previewLines)}{moreSuffix}";
         }
     }
 
@@ -443,7 +459,7 @@ public sealed partial class MainViewModel : ObservableObject
         IsProgressIndeterminate = false;
 
         EmptyStateTitle = "导入图片或文件夹以开始查重";
-        EmptyStateSubtitle = "点击上方「添加图片」或「添加文件夹」，也可直接将文件/目录拖入窗口中";
+        EmptyStateSubtitle = DefaultEmptyStateSubtitle;
         StatusMessage = "就绪 · 支持 WebP、JXL、AVIF、HEIC、PNG、JPG、PSD、RAW 等格式";
 
         RaiseSourcesChanged();
@@ -459,6 +475,11 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         SimilarityThreshold = Math.Clamp(parsed, 75, 100);
+
+        // 再次点击已选中的预设时 ToggleButton 会自行取消勾选，需强制回刷选中状态
+        OnPropertyChanged(nameof(IsPreset97));
+        OnPropertyChanged(nameof(IsPreset92));
+        OnPropertyChanged(nameof(IsPreset85));
     }
 
     private bool CanRunScan() => IsIdle && Sources.Count > 0;
@@ -604,13 +625,8 @@ public sealed partial class MainViewModel : ObservableObject
         UpdateTotals();
     }
 
-    private async void OpenComparisonPreview(DuplicateItemViewModel clickedItem)
+    private void OpenComparisonPreview(DuplicateItemViewModel clickedItem)
     {
-        _previewCts?.Cancel();
-        _previewCts?.Dispose();
-        _previewCts = new CancellationTokenSource();
-        CancellationToken ct = _previewCts.Token;
-
         DuplicateGroupViewModel group = clickedItem.ParentGroup;
         DuplicateItemViewModel? anchor = group.AnchorOrRecommendedItem;
 
@@ -632,18 +648,68 @@ public sealed partial class MainViewModel : ObservableObject
         PreviewRightItem = right;
         PreviewLeftBitmap = left.Thumbnail;
         PreviewRightBitmap = right?.Thumbnail;
+        _leftPreviewResolvedSize = 0;
         IsPreviewOpen = true;
         IsPreviewFullScreen = false;
+
+        _ = LoadPreviewBitmapsAsync(DrawerPreviewMaxSize, loadLeft: true);
+    }
+
+    [RelayCommand]
+    private void ShiftPreviewComparison(string? direction)
+    {
+        if (!IsPreviewOpen || PreviewLeftItem is null || !int.TryParse(direction, out int delta) || delta == 0)
+        {
+            return;
+        }
+
+        DuplicateItemViewModel left = PreviewLeftItem;
+        List<DuplicateItemViewModel> candidates = left.ParentGroup.Items
+            .Where(i => !ReferenceEquals(i, left))
+            .ToList();
+
+        if (candidates.Count < 2)
+        {
+            return;
+        }
+
+        int currentIndex = PreviewRightItem is null ? -1 : candidates.IndexOf(PreviewRightItem);
+        int nextIndex = ((currentIndex + Math.Sign(delta)) % candidates.Count + candidates.Count) % candidates.Count;
+        DuplicateItemViewModel next = candidates[nextIndex];
+
+        PreviewRightItem = next;
+        PreviewRightBitmap = next.Thumbnail;
+
+        uint targetSize = IsPreviewFullScreen ? FullScreenPreviewMaxSize : DrawerPreviewMaxSize;
+        _ = LoadPreviewBitmapsAsync(targetSize, loadLeft: _leftPreviewResolvedSize < targetSize);
+    }
+
+    private async Task LoadPreviewBitmapsAsync(uint maxSize, bool loadLeft)
+    {
+        _previewCts?.Cancel();
+        _previewCts?.Dispose();
+        _previewCts = new CancellationTokenSource();
+        CancellationToken ct = _previewCts.Token;
+
+        DuplicateItemViewModel? left = PreviewLeftItem;
+        DuplicateItemViewModel? right = PreviewRightItem;
+        if (left is null)
+        {
+            return;
+        }
+
         IsPreviewLoading = true;
 
         try
         {
-            Task<WriteableBitmap?> leftTask = ThumbnailLoader.LoadLargePreviewAsync(left.FilePath, 1200, ct);
+            Task<WriteableBitmap?>? leftTask = loadLeft
+                ? ThumbnailLoader.LoadLargePreviewAsync(left.FilePath, maxSize, ct)
+                : null;
             Task<WriteableBitmap?>? rightTask = right is not null
-                ? ThumbnailLoader.LoadLargePreviewAsync(right.FilePath, 1200, ct)
+                ? ThumbnailLoader.LoadLargePreviewAsync(right.FilePath, maxSize, ct)
                 : null;
 
-            WriteableBitmap? leftBmp = await leftTask;
+            WriteableBitmap? leftBmp = leftTask is not null ? await leftTask : null;
             WriteableBitmap? rightBmp = rightTask is not null ? await rightTask : null;
 
             if (!ct.IsCancellationRequested)
@@ -651,6 +717,7 @@ public sealed partial class MainViewModel : ObservableObject
                 if (leftBmp is not null)
                 {
                     PreviewLeftBitmap = leftBmp;
+                    _leftPreviewResolvedSize = maxSize;
                 }
 
                 if (rightBmp is not null)
@@ -661,7 +728,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            // 切换了新的预览目标，正常忽略
+            // 切换了新的预览目标或退出预览，正常忽略
         }
         finally
         {
@@ -680,52 +747,9 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
-        _previewCts?.Cancel();
-        _previewCts?.Dispose();
-        _previewCts = new CancellationTokenSource();
-        CancellationToken ct = _previewCts.Token;
-
-        DuplicateItemViewModel left = PreviewLeftItem;
-        DuplicateItemViewModel? right = PreviewRightItem;
         IsPreviewFullScreen = true;
-        IsPreviewLoading = true;
-
-        try
-        {
-            Task<WriteableBitmap?> leftTask = ThumbnailLoader.LoadLargePreviewAsync(left.FilePath, 2560, ct);
-            Task<WriteableBitmap?>? rightTask = right is not null
-                ? ThumbnailLoader.LoadLargePreviewAsync(right.FilePath, 2560, ct)
-                : null;
-
-            WriteableBitmap? leftBmp = await leftTask;
-            WriteableBitmap? rightBmp = rightTask is not null ? await rightTask : null;
-
-            if (!ct.IsCancellationRequested)
-            {
-                if (leftBmp is not null)
-                {
-                    PreviewLeftBitmap = leftBmp;
-                }
-
-                if (rightBmp is not null)
-                {
-                    PreviewRightBitmap = rightBmp;
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // 切换或退出全屏预览，正常忽略
-        }
-        finally
-        {
-            if (!ct.IsCancellationRequested)
-            {
-                IsPreviewLoading = false;
-            }
-        }
+        await LoadPreviewBitmapsAsync(FullScreenPreviewMaxSize, loadLeft: true);
     }
-
     [RelayCommand]
     private void ExitPreviewFullScreen()
     {
@@ -745,6 +769,7 @@ public sealed partial class MainViewModel : ObservableObject
         PreviewRightItem = null;
         PreviewLeftBitmap = null;
         PreviewRightBitmap = null;
+        _leftPreviewResolvedSize = 0;
     }
 
     private bool CanRequestRecycle() => IsIdle && TotalRecycleCount > 0;
@@ -754,12 +779,12 @@ public sealed partial class MainViewModel : ObservableObject
     {
         _pendingRecycleScopeGroups = null;
         long reclaimBytes = DuplicateGroups.Sum(g => g.ReclaimableBytes);
-        ConfirmRecycleSummary = $"即将把列表中所有未勾选保留的 {TotalRecycleCount:N0} 张重复图片移至系统回收站（预计释放 {ImageFormatCatalog.FormatFileSize(reclaimBytes)} 空间），并保留已勾选的 {TotalKeepCount:N0} 张图片。您可以随时从系统回收站还原它们。";
+        ConfirmRecycleSummary = $"将 {TotalRecycleCount:N0} 张未勾选的图片移至回收站，释放 {ImageFormatCatalog.FormatFileSize(reclaimBytes)}。已勾选的 {TotalKeepCount:N0} 张会保留，可随时从回收站还原。";
 
         if (ZeroKeepWarningGroupCount > 0)
         {
             HasConfirmRecycleWarning = true;
-            ConfirmRecycleWarning = $"注意：当前有 {ZeroKeepWarningGroupCount} 组图片没有勾选任何保留项！继续执行将导致这些组的全部副本都被移入回收站。";
+            ConfirmRecycleWarning = $"有 {ZeroKeepWarningGroupCount} 组没有保留任何图片，这些组的全部副本都会被移入回收站。";
         }
         else
         {
@@ -782,9 +807,9 @@ public sealed partial class MainViewModel : ObservableObject
         if (group.KeepCount == 0)
         {
             _pendingRecycleScopeGroups = [group];
-            ConfirmRecycleSummary = $"即将把「{group.GroupTitle}」中未勾选的 {group.RecycleCount:N0} 张图片移至系统回收站（预计释放 {ImageFormatCatalog.FormatFileSize(group.ReclaimableBytes)}）。";
+            ConfirmRecycleSummary = $"将本组的 {group.RecycleCount:N0} 张图片移至回收站，释放 {ImageFormatCatalog.FormatFileSize(group.ReclaimableBytes)}。";
             HasConfirmRecycleWarning = true;
-            ConfirmRecycleWarning = $"注意：{group.GroupTitle}没有勾选任何保留图片！继续执行将该组的全部副本移入回收站。";
+            ConfirmRecycleWarning = "本组没有保留任何图片，全部副本都会被移入回收站。";
             IsConfirmRecycleOpen = true;
             ConfirmRecycleCommand.NotifyCanExecuteChanged();
             return;
@@ -818,7 +843,7 @@ public sealed partial class MainViewModel : ObservableObject
                 EmptyStateSubtitle = "您可以重新调整参数运行检查，或导入新的图片与文件夹";
             }
 
-            StatusMessage = $"已忽略第 {groupNo} 组重复（组内全部 {count} 张图片均予以保留）";
+            StatusMessage = $"已忽略 1 组（{count} 张全部保留）";
         }
     }
 
@@ -911,7 +936,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             StatusMessage = result.FailedPaths.Count == 0
                 ? (isSingleGroup
-                    ? $"已将 {targetGroups[0].GroupTitle} 未勾选的 {result.SucceededPaths.Count:N0} 张图片移至回收站（释放 {ImageFormatCatalog.FormatFileSize(result.ReclaimedBytes)}）"
+                    ? $"已将本组 {result.SucceededPaths.Count:N0} 张图片移至回收站（释放 {ImageFormatCatalog.FormatFileSize(result.ReclaimedBytes)}）"
                     : $"清理完成：成功将 {result.SucceededPaths.Count:N0} 张图片移至回收站，释放 {ImageFormatCatalog.FormatFileSize(result.ReclaimedBytes)} 空间")
                 : $"部分完成：已移入回收站 {result.SucceededPaths.Count:N0} 张（释放 {ImageFormatCatalog.FormatFileSize(result.ReclaimedBytes)}），{result.FailedPaths.Count} 张失败（{result.FailedPaths[0].Error}）";
         }
@@ -973,16 +998,16 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (groups == 0)
         {
-            FooterSummaryText = "当前无重复图片结果";
-            RecycleButtonText = "将未勾选项移至回收站";
+            FooterSummaryText = string.Empty;
+            RecycleButtonText = "移至回收站";
         }
         else
         {
-            string warnPart = zeroKeepGroups > 0 ? $" · ⚠️ {zeroKeepGroups} 组未选保留项" : string.Empty;
-            FooterSummaryText = $"共 {groups:N0} 组重复 · 勾选保留 {keep:N0} 张 · 待移入回收站 {recycle:N0} 张（预计释放 {ImageFormatCatalog.FormatFileSize(reclaimBytes)}）{warnPart}";
+            string warnPart = zeroKeepGroups > 0 ? $" · ⚠ {zeroKeepGroups} 组未保留" : string.Empty;
+            FooterSummaryText = $"{groups:N0} 组 · 保留 {keep:N0} 张{warnPart}";
             RecycleButtonText = recycle > 0
-                ? $"移至回收站 ({recycle:N0} 张 · {ImageFormatCatalog.FormatFileSize(reclaimBytes)})"
-                : "将未勾选项移至回收站";
+                ? $"移至回收站 · {recycle:N0} 张 · {ImageFormatCatalog.FormatFileSize(reclaimBytes)}"
+                : "移至回收站";
         }
 
         ReapplyRecommendationCommand.NotifyCanExecuteChanged();

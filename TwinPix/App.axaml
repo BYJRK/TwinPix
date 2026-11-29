@@ -23,6 +23,9 @@
         <StreamGeometry x:Key="IconCheckmark">M19.78 5.22a.75.75 0 0 1 0 1.06l-9.75 9.75a.75.75 0 0 1-1.06 0l-4.75-4.75a.75.75 0 1 1 1.06-1.06L9.5 14.44l9.22-9.22a.75.75 0 0 1 1.06 0Z</StreamGeometry>
         <StreamGeometry x:Key="IconFullScreen">M4.75 3A1.75 1.75 0 0 0 3 4.75v4.5a.75.75 0 0 0 1.5 0v-4.5c0-.14.11-.25.25-.25h4.5a.75.75 0 0 0 0-1.5h-4.5Zm14.5 0h-4.5a.75.75 0 0 0 0 1.5h4.5c.14 0 .25.11.25.25v4.5a.75.75 0 0 0 1.5 0v-4.5A1.75 1.75 0 0 0 19.25 3ZM3.75 14a.75.75 0 0 0-.75.75v4.5A1.75 1.75 0 0 0 4.75 21h4.5a.75.75 0 0 0 0-1.5h-4.5a.25.25 0 0 1-.25-.25v-4.5a.75.75 0 0 0-.75-.75Zm16.5 0a.75.75 0 0 0-.75.75v4.5c0 .14-.11.25-.25.25h-4.5a.75.75 0 0 0 0 1.5h4.5A1.75 1.75 0 0 0 21 19.25v-4.5a.75.75 0 0 0-.75-.75Z</StreamGeometry>
         <StreamGeometry x:Key="IconRestoreScreen">M9.75 3v6.75H3v-1.5h5.25V3h1.5Zm4.5 0h1.5v5.25H21v1.5h-6.75V3ZM3 14.25h6.75V21h-1.5v-5.25H3v-1.5Zm11.25 0H21v1.5h-5.25V21h-1.5v-6.75Z</StreamGeometry>
+        <StreamGeometry x:Key="IconChevronDown">M4.22 8.47a.75.75 0 0 1 1.06 0L12 15.19l6.72-6.72a.75.75 0 1 1 1.06 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L4.22 9.53a.75.75 0 0 1 0-1.06Z</StreamGeometry>
+        <StreamGeometry x:Key="IconChevronLeft">M15.53 4.22a.75.75 0 0 1 0 1.06L8.81 12l6.72 6.72a.75.75 0 1 1-1.06 1.06l-7.25-7.25a.75.75 0 0 1 0-1.06l7.25-7.25a.75.75 0 0 1 1.06 0Z</StreamGeometry>
+        <StreamGeometry x:Key="IconChevronRight">M8.47 4.22a.75.75 0 0 0 0 1.06L15.19 12l-6.72 6.72a.75.75 0 1 0 1.06 1.06l7.25-7.25a.75.75 0 0 0 0-1.06L9.53 4.22a.75.75 0 0 0-1.06 0Z</StreamGeometry>
     </Application.Resources>
 
     <Application.Styles>
@@ -65,7 +68,64 @@
         </Style>
 
         <Style Selector="Border.dup-card.recycle">
-            <Setter Property="Opacity" Value="0.88" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+        </Style>
+
+        <Style Selector="Border.dup-card.recycle Border.thumb">
+            <Setter Property="Opacity" Value="0.45" />
+        </Style>
+
+        <Style Selector="Border.dup-card.recycle TextBlock.card-text">
+            <Setter Property="Opacity" Value="0.6" />
+        </Style>
+
+        <Style Selector="Border.dup-group">
+            <Setter Property="Background" Value="{DynamicResource LayerFillColorDefaultBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+
+        <Style Selector="Border.dup-group.warning">
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorCautionBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+
+        <Style Selector="Button.danger">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+            <Setter Property="BorderThickness" Value="0" />
+        </Style>
+
+        <Style Selector="Button.danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+            <Setter Property="Opacity" Value="0.9" />
+        </Style>
+
+        <Style Selector="Button.danger:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+            <Setter Property="Opacity" Value="0.8" />
+        </Style>
+
+        <Style Selector="ToggleButton.settings-toggle:checked /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlStrokeColorDefaultBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+        </Style>
+
+        <Style Selector="ToggleButton.settings-toggle:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+        </Style>
+
+        <Style Selector="ToggleButton.settings-toggle PathIcon.chevron">
+            <Setter Property="RenderTransform" Value="rotate(0deg)" />
+        </Style>
+
+        <Style Selector="ToggleButton.settings-toggle:checked PathIcon.chevron">
+            <Setter Property="RenderTransform" Value="rotate(180deg)" />
         </Style>
     </Application.Styles>
 </Application>
