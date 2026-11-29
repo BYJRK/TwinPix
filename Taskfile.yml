@@ -40,4 +40,8 @@ tasks:
   publish-aot:
     desc: Publish a self-contained NativeAOT build
     cmds:
-      - dotnet publish {{.PROJECT}} --configuration Release --runtime {{.RUNTIME}} --self-contained true -p:PublishAot=true
+      - dotnet publish {{.PROJECT}} -o ./publish --configuration Release --runtime {{.RUNTIME}} --self-contained true -p:PublishAot=true
+      - cmd: powershell -NoProfile -Command "Get-ChildItem -Path './publish' -Filter '*.pdb' -File -Recurse | Remove-Item -Force"
+        platforms: [windows]
+      - cmd: find ./publish -type f -name '*.pdb' -delete
+        platforms: [linux, darwin]
