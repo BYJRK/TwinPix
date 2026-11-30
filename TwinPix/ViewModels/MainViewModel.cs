@@ -18,6 +18,7 @@ public sealed partial class MainViewModel : ObservableObject
     private const int MaxInlineChipCandidates = 32;
     private const uint PreviewMaxSize = 2560;
     private const string DefaultEmptyStateSubtitle = "也可以直接把文件或文件夹拖进窗口";
+    private const int SettingsSaveDelayMs = 400;
 
     private readonly DuplicateScannerService _scanner = new();
     private readonly HashSet<string> _sourcePathSet;
@@ -27,6 +28,9 @@ public sealed partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _previewCts;
     private bool _isLeftPreviewLoaded;
     private IReadOnlyList<DuplicateGroupViewModel>? _pendingRecycleScopeGroups;
+    private CancellationTokenSource? _settingsSaveCts;
+    private bool _isApplyingSettings;
+    private bool _hasSettingsChanged;
 
     public MainViewModel()
     {
@@ -39,15 +43,104 @@ public sealed partial class MainViewModel : ObservableObject
         InlineSources = new ObservableCollection<ScanSourceItemViewModel>();
         DuplicateGroups = new ObservableCollection<DuplicateGroupViewModel>();
 
-        SelectedAlgorithm = AlgorithmOption.All[0]; // 默认 PHash (2D-DCT)
-        SimilarityThreshold = SelectedAlgorithm.RecommendedThresholdPercent; // 默认 92%
-        SelectedKeepStrategy = KeepStrategyOption.All[0]; // 默认分辨率最高优先
-
-        ThemeMode = ThemeService.Load();
-        ThemeService.Apply(ThemeMode);
+        _isApplyingSettings = true;
+        ApplySettings(SettingsService.Load());
+        _isApplyingSettings = false;
 
         UpdateTotals();
     }
+
+    private void ApplySettings(AppSettings settings)
+    {
+        SelectedAlgorithm = AlgorithmOption.All.FirstOrDefault(a =>
+                string.Equals(a.Kind.ToString(), settings.Scan.Algorithm, StringComparison.OrdinalIgnoreCase))
+            ?? AlgorithmOption.All[0];
+
+        // 必须在设置算法之后赋值，切换算法会把阈值重置为该算法的推荐值
+        SimilarityThreshold = SelectedAlgorithm.SupportsThreshold
+            ? Math.Clamp(settings.Scan.SimilarityThreshold, 75, 100)
+            : SelectedAlgorithm.RecommendedThresholdPercent;
+
+        SelectedKeepStrategy = KeepStrategyOption.All.FirstOrDefault(k =>
+                string.Equals(k.Strategy.ToString(), settings.Scan.KeepStrategy, StringComparison.OrdinalIgnoreCase))
+            ?? KeepStrategyOption.All[0];
+
+        IncludeSubdirectories = settings.Scan.IncludeSubdirectories;
+        AspectRatioGuard = settings.Scan.AspectRatioGuard;
+
+        ThemeMode = Enum.TryParse(settings.Appearance.Theme, ignoreCase: true, out AppThemeMode theme) && Enum.IsDefined(theme)
+            ? theme
+            : AppThemeMode.System;
+        ThemeService.Apply(ThemeMode);
+    }
+
+    private AppSettings CaptureSettings() => new()
+    {
+        Appearance = new AppearanceSettings
+        {
+            Theme = ThemeMode.ToString()
+        },
+        Scan = new ScanSettings
+        {
+            Algorithm = SelectedAlgorithm.Kind.ToString(),
+            SimilarityThreshold = SimilarityThresholdPercent,
+            KeepStrategy = SelectedKeepStrategy.Strategy.ToString(),
+            IncludeSubdirectories = IncludeSubdirectories,
+            AspectRatioGuard = AspectRatioGuard
+        }
+    };
+
+    // 延迟合并写入，避免拖动阈值滑块时频繁写文件
+    private void ScheduleSettingsSave()
+    {
+        if (_isApplyingSettings)
+        {
+            return;
+        }
+
+        _settingsSaveCts?.Cancel();
+        _settingsSaveCts?.Dispose();
+        _settingsSaveCts = new CancellationTokenSource();
+        CancellationToken ct = _settingsSaveCts.Token;
+        AppSettings snapshot = CaptureSettings();
+        _hasSettingsChanged = true;
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(SettingsSaveDelayMs, ct);
+                if (!ct.IsCancellationRequested)
+                {
+                    SettingsService.Save(snapshot);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                // 有更新的修改，交由下一次保存
+            }
+        });
+    }
+
+    // 关闭窗口时同步写入最新设置，避免丢失仍在延迟中的修改
+    public void FlushPendingSettings()
+    {
+        if (!_hasSettingsChanged)
+        {
+            return;
+        }
+
+        _settingsSaveCts?.Cancel();
+        SettingsService.Save(CaptureSettings());
+    }
+
+    partial void OnSimilarityThresholdChanged(double value) => ScheduleSettingsSave();
+
+    partial void OnIncludeSubdirectoriesChanged(bool value) => ScheduleSettingsSave();
+
+    partial void OnAspectRatioGuardChanged(bool value) => ScheduleSettingsSave();
+
+    partial void OnThemeModeChanged(AppThemeMode value) => ScheduleSettingsSave();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSystemTheme))]
@@ -80,7 +173,6 @@ public sealed partial class MainViewModel : ObservableObject
         };
 
         ThemeService.Apply(ThemeMode);
-        ThemeService.Save(ThemeMode);
     }
 
     public ThumbnailLoaderService ThumbnailLoader { get; } = new();
@@ -341,6 +433,7 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnSelectedAlgorithmChanged(AlgorithmOption value)
     {
         SimilarityThreshold = value.RecommendedThresholdPercent;
+        ScheduleSettingsSave();
     }
 
     partial void OnSelectedKeepStrategyChanged(KeepStrategyOption value)
@@ -349,6 +442,8 @@ public sealed partial class MainViewModel : ObservableObject
         {
             ApplyRecommendationToAllGroups(value.Strategy);
         }
+
+        ScheduleSettingsSave();
     }
 
     public int AddPaths(IEnumerable<string> rawPaths)
@@ -483,11 +578,6 @@ public sealed partial class MainViewModel : ObservableObject
         ThumbnailLoader.Clear();
 
         IsSettingsExpanded = false;
-        SelectedAlgorithm = AlgorithmOption.All[0];
-        SelectedKeepStrategy = KeepStrategyOption.All[0];
-        IncludeSubdirectories = true;
-        AspectRatioGuard = true;
-        SimilarityThreshold = SelectedAlgorithm.RecommendedThresholdPercent;
         ScanProgressPercent = 0;
         IsProgressIndeterminate = false;
 
