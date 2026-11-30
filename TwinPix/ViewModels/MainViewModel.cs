@@ -44,7 +44,44 @@ public sealed partial class MainViewModel : ObservableObject
         SimilarityThreshold = SelectedAlgorithm.RecommendedThresholdPercent; // 默认 92%
         SelectedKeepStrategy = KeepStrategyOption.All[0]; // 默认分辨率最高优先
 
+        ThemeMode = ThemeService.Load();
+        ThemeService.Apply(ThemeMode);
+
         UpdateTotals();
+    }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSystemTheme))]
+    [NotifyPropertyChangedFor(nameof(IsLightTheme))]
+    [NotifyPropertyChangedFor(nameof(IsDarkTheme))]
+    [NotifyPropertyChangedFor(nameof(ThemeToolTip))]
+    public partial AppThemeMode ThemeMode { get; set; }
+
+    public bool IsSystemTheme => ThemeMode == AppThemeMode.System;
+
+    public bool IsLightTheme => ThemeMode == AppThemeMode.Light;
+
+    public bool IsDarkTheme => ThemeMode == AppThemeMode.Dark;
+
+    public string ThemeToolTip => ThemeMode switch
+    {
+        AppThemeMode.Light => "主题：浅色",
+        AppThemeMode.Dark => "主题：深色",
+        _ => "主题：跟随系统"
+    };
+
+    [RelayCommand]
+    private void CycleTheme()
+    {
+        ThemeMode = ThemeMode switch
+        {
+            AppThemeMode.System => AppThemeMode.Light,
+            AppThemeMode.Light => AppThemeMode.Dark,
+            _ => AppThemeMode.System
+        };
+
+        ThemeService.Apply(ThemeMode);
+        ThemeService.Save(ThemeMode);
     }
 
     public ThumbnailLoaderService ThumbnailLoader { get; } = new();

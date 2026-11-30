@@ -26,6 +26,9 @@
         <StreamGeometry x:Key="IconChevronDown">M4.22 8.47a.75.75 0 0 1 1.06 0L12 15.19l6.72-6.72a.75.75 0 1 1 1.06 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L4.22 9.53a.75.75 0 0 1 0-1.06Z</StreamGeometry>
         <StreamGeometry x:Key="IconChevronLeft">M15.53 4.22a.75.75 0 0 1 0 1.06L8.81 12l6.72 6.72a.75.75 0 1 1-1.06 1.06l-7.25-7.25a.75.75 0 0 1 0-1.06l7.25-7.25a.75.75 0 0 1 1.06 0Z</StreamGeometry>
         <StreamGeometry x:Key="IconChevronRight">M8.47 4.22a.75.75 0 0 0 0 1.06L15.19 12l-6.72 6.72a.75.75 0 1 0 1.06 1.06l7.25-7.25a.75.75 0 0 0 0-1.06L9.53 4.22a.75.75 0 0 0-1.06 0Z</StreamGeometry>
+        <StreamGeometry x:Key="IconThemeSystem">M3 4H21V17H3ZM4.5 5.5V15.5H19.5V5.5ZM11.25 17H12.75V19.5H11.25ZM7.5 19.5H16.5V21H7.5Z</StreamGeometry>
+        <StreamGeometry x:Key="IconThemeLight">M12 7a5 5 0 1 1 0 10a5 5 0 0 1 0-10Zm0 1.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7ZM11.25 2h1.5v2.5h-1.5ZM11.25 19.5h1.5V22h-1.5ZM2 11.25h2.5v1.5H2ZM19.5 11.25H22v1.5h-2.5ZM16.42 17.48L18.19 19.25L19.25 18.19L17.48 16.42ZM7.58 6.52L5.81 4.75L4.75 5.81L6.52 7.58ZM16.42 6.52L18.19 4.75L19.25 5.81L17.48 7.58ZM7.58 17.48L5.81 19.25L4.75 18.19L6.52 16.42Z</StreamGeometry>
+        <StreamGeometry x:Key="IconThemeDark">M8.71 4.71A8 8 0 1 0 19.29 15.29A8 8 0 0 1 8.71 4.71Z</StreamGeometry>
     </Application.Resources>
 
     <Application.Styles>
@@ -89,6 +92,17 @@
         <Style Selector="Border.dup-group.warning">
             <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorCautionBrush}" />
             <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+
+        <Style Selector="Button.titlebar-btn">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
 
         <Style Selector="Button.danger">
