@@ -16,8 +16,7 @@ namespace TwinPix.ViewModels;
 public sealed partial class MainViewModel : ObservableObject
 {
     private const int MaxInlineChipCandidates = 32;
-    private const uint DrawerPreviewMaxSize = 1200;
-    private const uint FullScreenPreviewMaxSize = 2560;
+    private const uint PreviewMaxSize = 2560;
     private const string DefaultEmptyStateSubtitle = "也可以直接把文件或文件夹拖进窗口";
 
     private readonly DuplicateScannerService _scanner = new();
@@ -26,7 +25,7 @@ public sealed partial class MainViewModel : ObservableObject
     private int _fileSourceCount;
     private CancellationTokenSource? _scanCts;
     private CancellationTokenSource? _previewCts;
-    private uint _leftPreviewResolvedSize;
+    private bool _isLeftPreviewLoaded;
     private IReadOnlyList<DuplicateGroupViewModel>? _pendingRecycleScopeGroups;
 
     public MainViewModel()
@@ -168,12 +167,9 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     public partial string EmptyStateSubtitle { get; set; } = DefaultEmptyStateSubtitle;
 
-    // 大图对比预览面板状态
+    // 全屏对比预览状态
     [ObservableProperty]
     public partial bool IsPreviewOpen { get; set; }
-
-    [ObservableProperty]
-    public partial bool IsPreviewFullScreen { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasComparisonPair))]
@@ -685,11 +681,10 @@ public sealed partial class MainViewModel : ObservableObject
         PreviewRightItem = right;
         PreviewLeftBitmap = left.Thumbnail;
         PreviewRightBitmap = right?.Thumbnail;
-        _leftPreviewResolvedSize = 0;
+        _isLeftPreviewLoaded = false;
         IsPreviewOpen = true;
-        IsPreviewFullScreen = false;
 
-        _ = LoadPreviewBitmapsAsync(DrawerPreviewMaxSize, loadLeft: true);
+        _ = LoadPreviewBitmapsAsync(loadLeft: true);
     }
 
     [RelayCommand]
@@ -717,11 +712,10 @@ public sealed partial class MainViewModel : ObservableObject
         PreviewRightItem = next;
         PreviewRightBitmap = next.Thumbnail;
 
-        uint targetSize = IsPreviewFullScreen ? FullScreenPreviewMaxSize : DrawerPreviewMaxSize;
-        _ = LoadPreviewBitmapsAsync(targetSize, loadLeft: _leftPreviewResolvedSize < targetSize);
+        _ = LoadPreviewBitmapsAsync(loadLeft: !_isLeftPreviewLoaded);
     }
 
-    private async Task LoadPreviewBitmapsAsync(uint maxSize, bool loadLeft)
+    private async Task LoadPreviewBitmapsAsync(bool loadLeft)
     {
         _previewCts?.Cancel();
         _previewCts?.Dispose();
@@ -740,10 +734,10 @@ public sealed partial class MainViewModel : ObservableObject
         try
         {
             Task<WriteableBitmap?>? leftTask = loadLeft
-                ? ThumbnailLoader.LoadLargePreviewAsync(left.FilePath, maxSize, ct)
+                ? ThumbnailLoader.LoadLargePreviewAsync(left.FilePath, PreviewMaxSize, ct)
                 : null;
             Task<WriteableBitmap?>? rightTask = right is not null
-                ? ThumbnailLoader.LoadLargePreviewAsync(right.FilePath, maxSize, ct)
+                ? ThumbnailLoader.LoadLargePreviewAsync(right.FilePath, PreviewMaxSize, ct)
                 : null;
 
             WriteableBitmap? leftBmp = leftTask is not null ? await leftTask : null;
@@ -754,7 +748,7 @@ public sealed partial class MainViewModel : ObservableObject
                 if (leftBmp is not null)
                 {
                     PreviewLeftBitmap = leftBmp;
-                    _leftPreviewResolvedSize = maxSize;
+                    _isLeftPreviewLoaded = true;
                 }
 
                 if (rightBmp is not null)
@@ -777,36 +771,16 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private async Task EnterPreviewFullScreen()
-    {
-        if (!IsPreviewOpen || PreviewLeftItem is null)
-        {
-            return;
-        }
-
-        IsPreviewFullScreen = true;
-        await LoadPreviewBitmapsAsync(FullScreenPreviewMaxSize, loadLeft: true);
-    }
-    [RelayCommand]
-    private void ExitPreviewFullScreen()
-    {
-        _previewCts?.Cancel();
-        IsPreviewFullScreen = false;
-        IsPreviewLoading = false;
-    }
-
-    [RelayCommand]
     private void ClosePreview()
     {
         _previewCts?.Cancel();
         IsPreviewOpen = false;
-        IsPreviewFullScreen = false;
         IsPreviewLoading = false;
         PreviewLeftItem = null;
         PreviewRightItem = null;
         PreviewLeftBitmap = null;
         PreviewRightBitmap = null;
-        _leftPreviewResolvedSize = 0;
+        _isLeftPreviewLoaded = false;
     }
 
     private bool CanRequestRecycle() => IsIdle && TotalRecycleCount > 0;

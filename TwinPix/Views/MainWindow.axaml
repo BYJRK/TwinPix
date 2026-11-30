@@ -405,13 +405,8 @@
                              IsIndeterminate="{Binding IsProgressIndeterminate}"
                              IsVisible="{Binding IsScanning}" />
 
-                <!-- 4. 结果列表 + 可拖动调整高度的对比预览抽屉 -->
-                <Grid Grid.Row="3" x:Name="ResultsGrid">
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="*" MinHeight="140" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                    </Grid.RowDefinitions>
+                <!-- 4. 结果列表 -->
+                <Grid Grid.Row="3">
 
                     <!-- 空状态 -->
                     <Border Grid.Row="0"
@@ -524,14 +519,13 @@
                                                 </ItemsControl.ItemsPanel>
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="vm:DuplicateItemViewModel">
-                                                        <!-- 点击卡片空白处可切换保留状态 -->
+                                                        <!-- 单击卡片任意位置切换保留状态；悬停时缩略图上出现对比按钮 -->
                                                         <Border Width="228"
                                                                 Padding="8,6"
                                                                 Classes="dup-card"
                                                                 Classes.keep="{Binding IsKeep}"
                                                                 Classes.recycle="{Binding IsMarkedForRecycle}"
                                                                 Cursor="Hand"
-                                                                ToolTip.Tip="{Binding CardToolTipText}"
                                                                 AttachedToVisualTree="OnDuplicateCardAttached"
                                                                 Tapped="OnDuplicateCardTapped">
                                                             <StackPanel Spacing="4">
@@ -555,11 +549,7 @@
                                                                     </Border>
                                                                 </Grid>
 
-                                                                <Button Command="{Binding InspectPreviewCommand}"
-                                                                        Padding="0"
-                                                                        BorderThickness="0"
-                                                                        Background="Transparent"
-                                                                        HorizontalAlignment="Stretch">
+                                                                <Grid Width="210" Height="120">
                                                                     <Border Classes="thumb"
                                                                             Width="210"
                                                                             Height="120"
@@ -603,7 +593,17 @@
                                                                             </Border>
                                                                         </Grid>
                                                                     </Border>
-                                                                </Button>
+
+                                                                    <!-- 放在缩略图层之外，避免随“待删”状态一起淡化 -->
+                                                                    <Button Classes="thumb-zoom"
+                                                                            HorizontalAlignment="Right"
+                                                                            VerticalAlignment="Top"
+                                                                            Margin="4"
+                                                                            Command="{Binding InspectPreviewCommand}"
+                                                                            ToolTip.Tip="对比">
+                                                                        <PathIcon Data="{StaticResource IconZoom}" Width="13" Height="13" />
+                                                                    </Button>
+                                                                </Grid>
 
                                                                 <TextBlock Classes="card-text"
                                                                            Text="{Binding FileName}"
@@ -622,6 +622,55 @@
                                                                                VerticalAlignment="Center" />
 
                                                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="2">
+                                                                        <Button Classes="icon-btn-sm"
+                                                                                Width="24"
+                                                                                Height="24"
+                                                                                ToolTip.Tip="详细信息">
+                                                                            <PathIcon Data="{StaticResource IconInfo}" Width="12" Height="12" />
+                                                                            <Button.Flyout>
+                                                                                <Flyout Placement="BottomEdgeAlignedRight">
+                                                                                    <Grid Width="340"
+                                                                                          ColumnDefinitions="Auto,*"
+                                                                                          RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
+                                                                                          ColumnSpacing="14"
+                                                                                          RowSpacing="6">
+                                                                                        <SelectableTextBlock Grid.ColumnSpan="2"
+                                                                                                             Text="{Binding FileName}"
+                                                                                                             FontWeight="SemiBold"
+                                                                                                             TextWrapping="Wrap"
+                                                                                                             Margin="0,0,0,4" />
+
+                                                                                        <TextBlock Grid.Row="1" Classes="info-label" Text="文件夹" />
+                                                                                        <Grid Grid.Row="1" Grid.Column="1" ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                                                            <TextBlock Text="{Binding DirectoryPath}"
+                                                                                                       TextTrimming="PathSegmentEllipsis"
+                                                                                                       VerticalAlignment="Center"
+                                                                                                       ToolTip.Tip="{Binding FilePath}" />
+                                                                                            <Button Grid.Column="1"
+                                                                                                    Classes="icon-btn-sm"
+                                                                                                    Width="24"
+                                                                                                    Height="24"
+                                                                                                    Click="OnCopyPathClick"
+                                                                                                    ToolTip.Tip="复制完整路径">
+                                                                                                <PathIcon Data="{StaticResource IconCopy}" Width="12" Height="12" />
+                                                                                            </Button>
+                                                                                        </Grid>
+
+                                                                                        <TextBlock Grid.Row="2" Classes="info-label" Text="分辨率" />
+                                                                                        <SelectableTextBlock Grid.Row="2" Grid.Column="1" Text="{Binding ResolutionDetailText}" />
+
+                                                                                        <TextBlock Grid.Row="3" Classes="info-label" Text="大小" />
+                                                                                        <SelectableTextBlock Grid.Row="3" Grid.Column="1" Text="{Binding FileSizeText}" />
+
+                                                                                        <TextBlock Grid.Row="4" Classes="info-label" Text="格式" />
+                                                                                        <SelectableTextBlock Grid.Row="4" Grid.Column="1" Text="{Binding FormatBadge}" />
+
+                                                                                        <TextBlock Grid.Row="5" Classes="info-label" Text="修改时间" />
+                                                                                        <SelectableTextBlock Grid.Row="5" Grid.Column="1" Text="{Binding ModifiedTimeText}" />
+                                                                                    </Grid>
+                                                                                </Flyout>
+                                                                            </Button.Flyout>
+                                                                        </Button>
                                                                         <Button Classes="icon-btn-sm"
                                                                                 Width="24"
                                                                                 Height="24"
@@ -649,137 +698,6 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
-
-                    <GridSplitter Grid.Row="1"
-                                  Height="8"
-                                  ResizeDirection="Rows"
-                                  Background="Transparent"
-                                  IsVisible="{Binding IsPreviewOpen}" />
-
-                    <!-- 对比预览抽屉 -->
-                    <Border Grid.Row="2"
-                            Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
-                            BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                            BorderThickness="1"
-                            CornerRadius="8"
-                            Padding="10,8"
-                            IsVisible="{Binding IsPreviewOpen}">
-                        <Grid RowDefinitions="Auto,*" RowSpacing="6">
-                            <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
-                                <TextBlock Text="加载中…"
-                                           FontSize="11.5"
-                                           Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                           VerticalAlignment="Center"
-                                           IsVisible="{Binding IsPreviewLoading}" />
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
-                                    <Button Classes="icon-btn-sm"
-                                            Command="{Binding ShiftPreviewComparisonCommand}"
-                                            CommandParameter="-1"
-                                            IsVisible="{Binding CanShiftPreview}"
-                                            ToolTip.Tip="上一张 (←)">
-                                        <PathIcon Data="{StaticResource IconChevronLeft}" Width="11" Height="11" />
-                                    </Button>
-                                    <Button Classes="icon-btn-sm"
-                                            Command="{Binding ShiftPreviewComparisonCommand}"
-                                            CommandParameter="1"
-                                            IsVisible="{Binding CanShiftPreview}"
-                                            ToolTip.Tip="下一张 (→)">
-                                        <PathIcon Data="{StaticResource IconChevronRight}" Width="11" Height="11" />
-                                    </Button>
-                                    <Button Classes="icon-btn-sm"
-                                            Command="{Binding EnterPreviewFullScreenCommand}"
-                                            ToolTip.Tip="全屏">
-                                        <PathIcon Data="{StaticResource IconFullScreen}" Width="11" Height="11" />
-                                    </Button>
-                                    <Button Classes="icon-btn-sm"
-                                            Command="{Binding ClosePreviewCommand}"
-                                            ToolTip.Tip="关闭 (Esc)">
-                                        <PathIcon Data="{StaticResource IconDismiss}" Width="11" Height="11" />
-                                    </Button>
-                                </StackPanel>
-                            </Grid>
-
-                            <Grid Grid.Row="1" ColumnDefinitions="*,*" ColumnSpacing="10">
-                                <Border Grid.Column="0"
-                                        Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
-                                        CornerRadius="6"
-                                        Padding="8,6"
-                                        IsVisible="{Binding PreviewLeftItem, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                                        <Button Grid.Column="0"
-                                                Padding="0"
-                                                BorderThickness="0"
-                                                Background="Transparent"
-                                                HorizontalAlignment="Stretch"
-                                                VerticalAlignment="Stretch"
-                                                HorizontalContentAlignment="Stretch"
-                                                VerticalContentAlignment="Stretch"
-                                                Command="{Binding EnterPreviewFullScreenCommand}">
-                                            <Image Source="{Binding PreviewLeftBitmap}" Stretch="Uniform" />
-                                        </Button>
-                                        <StackPanel Grid.Column="1" Width="200" Spacing="4" VerticalAlignment="Center">
-                                            <CheckBox IsChecked="{Binding PreviewLeftItem.IsKeep}"
-                                                      Content="保留"
-                                                      FontWeight="SemiBold"
-                                                      FontSize="12" />
-                                            <TextBlock Text="{Binding PreviewLeftItem.FileName}"
-                                                       FontWeight="Bold"
-                                                       FontSize="12.5"
-                                                       TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding PreviewLeftItem.CompactSpecText}" FontSize="12" />
-                                            <TextBlock Text="{Binding PreviewLeftItem.SimilarityBadgeText}"
-                                                       FontSize="11.5"
-                                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                                            <TextBlock Text="{Binding PreviewLeftItem.FilePath}"
-                                                       FontSize="11"
-                                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                                       TextWrapping="Wrap"
-                                                       MaxLines="3" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-
-                                <Border Grid.Column="1"
-                                        Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}"
-                                        CornerRadius="6"
-                                        Padding="8,6"
-                                        IsVisible="{Binding PreviewRightItem, Converter={x:Static ObjectConverters.IsNotNull}}">
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                                        <Button Grid.Column="0"
-                                                Padding="0"
-                                                BorderThickness="0"
-                                                Background="Transparent"
-                                                HorizontalAlignment="Stretch"
-                                                VerticalAlignment="Stretch"
-                                                HorizontalContentAlignment="Stretch"
-                                                VerticalContentAlignment="Stretch"
-                                                Command="{Binding EnterPreviewFullScreenCommand}">
-                                            <Image Source="{Binding PreviewRightBitmap}" Stretch="Uniform" />
-                                        </Button>
-                                        <StackPanel Grid.Column="1" Width="200" Spacing="4" VerticalAlignment="Center">
-                                            <CheckBox IsChecked="{Binding PreviewRightItem.IsKeep}"
-                                                      Content="保留"
-                                                      FontWeight="SemiBold"
-                                                      FontSize="12" />
-                                            <TextBlock Text="{Binding PreviewRightItem.FileName}"
-                                                       FontWeight="Bold"
-                                                       FontSize="12.5"
-                                                       TextTrimming="CharacterEllipsis" />
-                                            <TextBlock Text="{Binding PreviewRightItem.CompactSpecText}" FontSize="12" />
-                                            <TextBlock Text="{Binding PreviewRightItem.SimilarityBadgeText}"
-                                                       FontSize="11.5"
-                                                       Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}" />
-                                            <TextBlock Text="{Binding PreviewRightItem.FilePath}"
-                                                       FontSize="11"
-                                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                                       TextWrapping="Wrap"
-                                                       MaxLines="3" />
-                                        </StackPanel>
-                                    </Grid>
-                                </Border>
-                            </Grid>
-                        </Grid>
-                    </Border>
                 </Grid>
 
                 <!-- 5. 底栏：状态 | 汇总 | 批量勾选 | 移至回收站 -->
@@ -839,7 +757,7 @@
 
             <!-- 窗口内全屏对比：滚轮缩放、拖动平移（左右同步），双击复位 -->
             <Border Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
-                    IsVisible="{Binding IsPreviewFullScreen}"
+                    IsVisible="{Binding IsPreviewOpen}"
                     Padding="14,12">
                 <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="10">
@@ -864,13 +782,8 @@
                                 <PathIcon Data="{StaticResource IconChevronRight}" Width="13" Height="13" />
                             </Button>
                             <Button Classes="icon-btn"
-                                    Command="{Binding ExitPreviewFullScreenCommand}"
-                                    ToolTip.Tip="退出全屏 (Esc)">
-                                <PathIcon Data="{StaticResource IconRestoreScreen}" Width="14" Height="14" />
-                            </Button>
-                            <Button Classes="icon-btn"
                                     Command="{Binding ClosePreviewCommand}"
-                                    ToolTip.Tip="关闭">
+                                    ToolTip.Tip="关闭 (Esc)">
                                 <PathIcon Data="{StaticResource IconDismiss}" Width="13" Height="13" />
                             </Button>
                         </StackPanel>

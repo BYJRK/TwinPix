@@ -5,6 +5,7 @@ using System.Linq;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
@@ -16,8 +17,6 @@ namespace TwinPix.Views;
 
 public partial class MainWindow : Window
 {
-    private const double DefaultPreviewDrawerHeight = 280;
-    private const double MinPreviewDrawerHeight = 160;
     private const double MaxZoom = 20;
     private const double ZoomStep = 1.2;
 
@@ -27,7 +26,6 @@ public partial class MainWindow : Window
     };
 
     private MainViewModel? _observedViewModel;
-    private double _previewDrawerHeight = DefaultPreviewDrawerHeight;
 
     private double _zoom = 1;
     private Vector _panOffset;
@@ -76,34 +74,10 @@ public partial class MainWindow : Window
         switch (e.PropertyName)
         {
             case nameof(MainViewModel.IsPreviewOpen):
-                UpdatePreviewRow(_observedViewModel?.IsPreviewOpen == true);
-                break;
-            case nameof(MainViewModel.IsPreviewFullScreen):
             case nameof(MainViewModel.PreviewLeftItem):
             case nameof(MainViewModel.PreviewRightItem):
                 ResetZoom();
                 break;
-        }
-    }
-
-    // 抽屉打开时使用像素行高以便 GridSplitter 拖动调整，关闭时记住高度并收起
-    private void UpdatePreviewRow(bool isOpen)
-    {
-        RowDefinition previewRow = ResultsGrid.RowDefinitions[2];
-        if (isOpen)
-        {
-            previewRow.MinHeight = MinPreviewDrawerHeight;
-            previewRow.Height = new GridLength(_previewDrawerHeight, GridUnitType.Pixel);
-        }
-        else
-        {
-            if (previewRow.ActualHeight >= MinPreviewDrawerHeight)
-            {
-                _previewDrawerHeight = previewRow.ActualHeight;
-            }
-
-            previewRow.MinHeight = 0;
-            previewRow.Height = GridLength.Auto;
         }
     }
 
@@ -136,34 +110,16 @@ public partial class MainWindow : Window
 
         if (vm.IsPreviewOpen && e.Key is Key.Left or Key.Right && e.KeyModifiers == KeyModifiers.None)
         {
-            if (!vm.IsPreviewFullScreen && IsFocusInArrowKeyConsumer())
-            {
-                return;
-            }
-
             vm.ShiftPreviewComparisonCommand.Execute(e.Key == Key.Left ? "-1" : "1");
             e.Handled = true;
         }
-    }
-
-    private bool IsFocusInArrowKeyConsumer()
-    {
-        return FocusManager?.GetFocusedElement() is Visual focused
-            && (focused.FindAncestorOfType<Slider>(includeSelf: true) is not null
-                || focused.FindAncestorOfType<ComboBox>(includeSelf: true) is not null
-                || focused.FindAncestorOfType<TextBox>(includeSelf: true) is not null);
     }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
         if (!e.Handled && e.Key == Key.Escape && DataContext is MainViewModel vm)
         {
-            if (vm.IsPreviewFullScreen)
-            {
-                vm.ExitPreviewFullScreenCommand.Execute(null);
-                e.Handled = true;
-            }
-            else if (vm.IsPreviewOpen)
+            if (vm.IsPreviewOpen)
             {
                 vm.ClosePreviewCommand.Execute(null);
                 e.Handled = true;
@@ -272,6 +228,18 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void OnCopyPathClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: DuplicateItemViewModel itemVm } && Clipboard is { } clipboard)
+        {
+            await clipboard.SetTextAsync(itemVm.FilePath);
+            if (DataContext is MainViewModel vm)
+            {
+                vm.StatusMessage = $"已复制路径：{itemVm.FilePath}";
+            }
+        }
+    }
+
     private void OnDuplicateCardTapped(object? sender, TappedEventArgs e)
     {
         if (sender is not Control { DataContext: DuplicateItemViewModel itemVm } card)
@@ -279,16 +247,21 @@ public partial class MainWindow : Window
             return;
         }
 
-        // 按钮与复选框自身已处理点击，仅响应卡片空白区域
-        for (Visual? v = e.Source as Visual; v is not null && !ReferenceEquals(v, card); v = v.GetVisualParent())
+        // 按钮与复选框自身已处理点击；弹出层（如详细信息面板）中的点击会经逻辑树冒泡到卡片，
+        // 但其视觉树不在卡片之内，同样忽略
+        for (Visual? v = e.Source as Visual; v is not null; v = v.GetVisualParent())
         {
+            if (ReferenceEquals(v, card))
+            {
+                itemVm.IsKeep = !itemVm.IsKeep;
+                return;
+            }
+
             if (v is Button)
             {
                 return;
             }
         }
-
-        itemVm.IsKeep = !itemVm.IsKeep;
     }
 
     private Panel CanvasFor(object? host) => ReferenceEquals(host, FullRightHost) ? FullRightCanvas : FullLeftCanvas;

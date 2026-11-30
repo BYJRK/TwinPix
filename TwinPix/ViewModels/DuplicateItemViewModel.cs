@@ -88,8 +88,7 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
 
     public string CompactSpecText => $"{Record.Width}×{Record.Height} · {FileSizeText}";
 
-    public string CardToolTipText =>
-        $"{Record.FileName}\n路径：{Record.FilePath}\n分辨率：{DimensionsText} ({MegapixelsText})\n大小：{FileSizeText}\n修改时间：{ModifiedTimeText}\n状态：{SimilarityBadgeText}";
+    public string ResolutionDetailText => $"{DimensionsText}（{MegapixelsText}）";
 
     partial void OnIsKeepChanged(bool value)
     {
