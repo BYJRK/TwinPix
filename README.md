@@ -24,14 +24,23 @@
 需要安装 **.NET 11 SDK**（Windows 下执行 NativeAOT 发布需安装 Visual Studio C++ 桌面开发工具链）。
 
 ```powershell
+# 还原依赖与本地工具（含 Velopack CLI）
+task restore
+
 # 开发调试运行
 dotnet run --project TwinPix/TwinPix.csproj
 
 # NativeAOT 原生发布（Windows x64）
-dotnet publish TwinPix/TwinPix.csproj -c Release -r win-x64
+task publish-aot
+
+# 生成 Velopack 安装包与便携版（默认读取 TwinPix.csproj 中的 Version）
+task pack
+
+# 指定版本号打包
+task pack VERSION=0.2.0
 ```
 
-发布产物位于 `TwinPix/bin/Release/net11.0/win-x64/publish/`。
+NativeAOT 发布产物位于 `publish/`，Velopack 打包产物（`TwinPix-win-Setup.exe`、`TwinPix-win-Portable.zip` 及更新清单文件）位于 `Releases/`。
 
 ## 使用说明
 

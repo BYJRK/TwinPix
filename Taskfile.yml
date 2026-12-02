@@ -5,6 +5,15 @@ silent: true
 vars:
   PROJECT: TwinPix/TwinPix.csproj
   RUNTIME: '{{default "win-x64" .RUNTIME}}'
+  APP_ID: TwinPix
+  APP_TITLE: TwinPix
+  APP_AUTHORS: ColdWind
+  APP_ICON: TwinPix/Assets/twinpix.ico
+  PUBLISH_DIR: ./publish
+  RELEASES_DIR: ./Releases
+  PROJECT_VERSION:
+    sh: dotnet msbuild {{.PROJECT}} -getProperty:Version
+  VERSION: '{{default .PROJECT_VERSION .VERSION}}'
 
 tasks:
   default:
@@ -13,9 +22,10 @@ tasks:
       - task: build
 
   restore:
-    desc: Restore NuGet packages
+    desc: Restore NuGet packages and local dotnet tools
     cmds:
       - dotnet restore {{.PROJECT}}
+      - dotnet tool restore
 
   build:
     desc: Build in Debug configuration
@@ -40,8 +50,21 @@ tasks:
   publish-aot:
     desc: Publish a self-contained NativeAOT build
     cmds:
-      - dotnet publish {{.PROJECT}} -o ./publish --configuration Release --runtime {{.RUNTIME}} --self-contained true -p:PublishAot=true
-      - cmd: powershell -NoProfile -Command "Get-ChildItem -Path './publish' -Filter '*.pdb' -File -Recurse | Remove-Item -Force"
+      - cmd: powershell -NoProfile -Command "if (Test-Path '{{.PUBLISH_DIR}}') { Remove-Item -Path '{{.PUBLISH_DIR}}' -Recurse -Force }"
         platforms: [windows]
-      - cmd: find ./publish -type f -name '*.pdb' -delete
+      - cmd: rm -rf {{.PUBLISH_DIR}}
         platforms: [linux, darwin]
+      - dotnet publish {{.PROJECT}} -o {{.PUBLISH_DIR}} --configuration Release --runtime {{.RUNTIME}} --self-contained true -p:PublishAot=true -p:Version={{.VERSION}}
+      - cmd: powershell -NoProfile -Command "Get-ChildItem -Path '{{.PUBLISH_DIR}}' -Filter '*.pdb' -File -Recurse | Remove-Item -Force"
+        platforms: [windows]
+      - cmd: find {{.PUBLISH_DIR}} -type f -name '*.pdb' -delete
+        platforms: [linux, darwin]
+
+  pack:
+    desc: Build NativeAOT binary and create Velopack installer packages
+    cmds:
+      - task: publish-aot
+        vars:
+          VERSION: '{{.VERSION}}'
+          RUNTIME: '{{.RUNTIME}}'
+      - dotnet vpk pack --packId {{.APP_ID}} --packVersion {{.VERSION}} --packDir {{.PUBLISH_DIR}} --mainExe {{.APP_ID}}.exe --packTitle {{.APP_TITLE}} --packAuthors {{.APP_AUTHORS}} --icon {{.APP_ICON}} --runtime {{.RUNTIME}} --outputDir {{.RELEASES_DIR}}
