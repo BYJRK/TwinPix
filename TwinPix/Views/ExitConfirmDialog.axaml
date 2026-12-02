@@ -1,0 +1,65 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="TwinPix.Views.ExitConfirmDialog"
+        Icon="/Assets/twinpix.ico"
+        Title="TwinPix"
+        Width="380"
+        SizeToContent="Height"
+        CanResize="False"
+        CanMinimize="False"
+        CanMaximize="False"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        ExtendClientAreaToDecorationsHint="True"
+        WindowDrawnDecorations.TitleBarDecorations="Title, CloseButton"
+        Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+
+    <Grid RowDefinitions="Auto,Auto">
+        <Panel Grid.Row="0"
+               Height="{Binding $parent[Window].WindowDecorationMargin.Top}" />
+
+        <StackPanel Grid.Row="1"
+                    Margin="22,8,22,20"
+                    Spacing="16">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                <Border Grid.Column="0"
+                        Width="34"
+                        Height="34"
+                        CornerRadius="17"
+                        Background="{DynamicResource SystemFillColorCautionBackgroundBrush}"
+                        VerticalAlignment="Top">
+                    <PathIcon Data="{StaticResource IconWarning}"
+                              Width="17"
+                              Height="17"
+                              Foreground="{DynamicResource SystemFillColorCautionBrush}" />
+                </Border>
+
+                <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock Text="确定退出？"
+                               FontSize="16"
+                               FontWeight="SemiBold" />
+                    <TextBlock x:Name="MessageTextBlock"
+                               FontSize="13"
+                               TextWrapping="Wrap"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Grid>
+
+            <StackPanel Orientation="Horizontal"
+                        HorizontalAlignment="Right"
+                        Spacing="8">
+                <Button x:Name="CancelButton"
+                        Content="取消"
+                        IsCancel="True"
+                        MinWidth="84"
+                        HorizontalContentAlignment="Center"
+                        Click="OnCancelClick" />
+                <Button Classes="danger"
+                        Content="退出"
+                        MinWidth="84"
+                        HorizontalContentAlignment="Center"
+                        Click="OnConfirmExitClick" />
+            </StackPanel>
+        </StackPanel>
+    </Grid>
+</Window>

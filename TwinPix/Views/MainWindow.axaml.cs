@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -26,6 +27,8 @@ public partial class MainWindow : Window
     };
 
     private MainViewModel? _observedViewModel;
+    private bool _allowClose;
+    private bool _isExitConfirmOpen;
 
     private double _zoom = 1;
     private Vector _panOffset;
@@ -71,8 +74,41 @@ public partial class MainWindow : Window
 
     protected override void OnClosing(WindowClosingEventArgs e)
     {
+        if (!_allowClose
+            && e.CloseReason != WindowCloseReason.OSShutdown
+            && _observedViewModel is { HasResults: true } vm)
+        {
+            e.Cancel = true;
+
+            if (!_isExitConfirmOpen)
+            {
+                _isExitConfirmOpen = true;
+                _ = ConfirmExitAsync(vm.TotalGroupsCount);
+            }
+
+            return;
+        }
+
         _observedViewModel?.FlushPendingSettings();
         base.OnClosing(e);
+    }
+
+    private async Task ConfirmExitAsync(int unresolvedGroupCount)
+    {
+        try
+        {
+            var dialog = new ExitConfirmDialog(unresolvedGroupCount);
+            bool shouldExit = await dialog.ShowDialog<bool>(this);
+            if (shouldExit)
+            {
+                _allowClose = true;
+                Close();
+            }
+        }
+        finally
+        {
+            _isExitConfirmOpen = false;
+        }
     }
 
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
