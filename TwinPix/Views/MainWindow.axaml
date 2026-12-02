@@ -15,7 +15,7 @@
         ExtendClientAreaToDecorationsHint="True"
         x:Class="TwinPix.Views.MainWindow"
         x:DataType="vm:MainViewModel"
-        Icon="/Assets/avalonia-logo.ico"
+        Icon="/Assets/twinpix.ico"
         Title="TwinPix — 全格式高性能图片查重与去重">
 
     <Design.DataContext>
