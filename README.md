@@ -1,50 +1,56 @@
 # TwinPix
 
-**TwinPix** 是一款基于 **.NET 11**、**Avalonia 12.2（Fluent 2 主题）** 与 **Magick.NET** 开发的高性能图片重复检查与去重工具。
+**English** | [简体中文](./README.zh-CN.md)
 
-## 核心特性
+**A fast, accurate, and safe desktop tool for finding and cleaning duplicate or similar images locally.**
 
-- **广泛的格式兼容**：原生支持 WebP、JXL、AVIF、HEIC、PNG、JPG、BMP、GIF、TIFF、PSD 及常见相机 RAW 等百余种图片格式。
-- **多种查重算法**：默认使用 `PHash`（感知哈希），并提供 `DHash`、`MHash`、`AHash` 与 `Exact`（精确匹配），支持自由调节相似度阈值。
-- **高性能原生运行**：采用多线程并行扫描与 SIMD / AVX2 指令集加速，支持 NativeAOT 原生编译发布。
-- **逐行比对与智能推荐**：相似图片按组逐行展示，默认按最高分辨率自动推荐保留项，单击卡片即可切换保留，ⓘ 按钮可查看完整路径等详细信息；悬停缩略图点击放大镜进入全屏并排对比，滚轮缩放、拖动平移左右同步，←/→ 切换组内对比图。
-- **安全清理机制**：支持按行单独删除/忽略或全局批量清理，筛除的图片均移至系统回收站，避免误删丢失。
-- **深色模式**：可在跟随系统、浅色、深色之间切换。
-- **记住偏好设置**：主题与检查参数（算法、阈值、默认推荐策略、子文件夹与宽高比选项）自动保存到 `%LocalAppData%\TwinPix\settings.toml`，可直接手动编辑。
+Whether an image was converted to another format, compressed or resized, or captured across burst shots, TwinPix finds matching photos in seconds, lets you inspect them side by side, and safely moves unwanted copies to the system Recycle Bin.
 
-## 技术栈
+## Why TwinPix
 
-- `.NET 11` / C# / NativeAOT
-- `Avalonia 12.2`（官方 `Avalonia.Themes.Fluent2`）+ `CommunityToolkit.Mvvm`
-- `Magick.NET` + `Magick.NET.AvaloniaMediaImaging`
-- `System.Numerics.Tensors` + `System.IO.Hashing`
+- **100+ Image Formats Out of the Box**: Natively reads JPG, PNG, WebP, AVIF, JXL, HEIC, GIF, TIFF, PSD, and common camera RAW files with no pre-conversion required.
+- **Exact & Visual Similarity Matching**: Combines perceptual similarity matching with exact duplicate detection. Pick a preset (Strict / Recommended / Loose) or fine-tune the similarity threshold to catch re-encoded, resized, or format-converted duplicates.
+- **Fast, Native, Zero Runtime Setup**: Compiled natively with multi-threaded scanning—no separate runtime installation needed, built to handle large local photo libraries quickly.
+- **Effortless Review & Side-by-Side Comparison**:
+  - Groups similar images row by row and automatically recommends the best copy to keep (e.g., highest resolution).
+  - Click any card to toggle Keep / Recycle, or click `ⓘ` to inspect full path, dimensions, and file size.
+  - Hover a thumbnail and click the zoom button for full-screen side-by-side comparison with **synchronized zoom & pan**, plus `←` / `→` keyboard switching.
+- **Safe by Default**: Every removed image—whether from a single group or a bulk cleanup—is **moved to the system Recycle Bin**, never permanently deleted.
+- **Polished Experience & Auto-Updates**: Supports Light, Dark, and System themes, remembers your preferences, and includes one-click delta updates in the installed version.
 
-## 构建与发布
+## Download & Install
 
-需要安装 **.NET 11 SDK**（Windows 下执行 NativeAOT 发布需安装 Visual Studio C++ 桌面开发工具链）。
+Get the latest release for **Windows 10 / 11 (x64)** from the [**Releases page**](https://github.com/BYJRK/TwinPix/releases/latest):
+
+- **Installer (Recommended)**: Download and run `TwinPix-win-Setup.exe` for one-click installation, shortcuts, and automatic delta updates.
+- **Portable**: Download `TwinPix-win-Portable.zip`, extract, and run directly with no installation.
+
+## Quick Start
+
+1. **Add Images**: Click the top-left buttons to add images or folders, or drag and drop them directly into the window.
+2. **Scan**: Click the Play button in the top-right corner. To adjust sensitivity, matching mode, or keep rules, click the summary pill next to it to expand settings.
+3. **Review & Clean**: Verify the recommended keeps (click any card to toggle), then clean/ignore individual groups or move all unselected duplicates to the Recycle Bin in one click.
+
+> **Tip**: Your theme, scan preferences, and update settings are saved automatically to `%LocalAppData%\TwinPix\settings.toml`.
+
+---
+
+## Building from Source
+
+For contributors who want to build or package TwinPix locally (built with .NET 11, Avalonia 12 Fluent 2, Magick.NET, and Velopack):
+
+Prerequisites: **.NET 11 SDK** (plus the Visual Studio C++ Desktop Development workload on Windows for NativeAOT builds) and [Task](https://taskfile.dev/).
 
 ```powershell
-# 还原依赖与本地工具（含 Velopack CLI）
+# Restore NuGet packages and local tools (including Velopack CLI)
 task restore
 
-# 开发调试运行
-dotnet run --project TwinPix/TwinPix.csproj
+# Run in Debug mode
+task run
 
-# NativeAOT 原生发布（Windows x64）
+# Publish a self-contained NativeAOT binary (output: publish/)
 task publish-aot
 
-# 生成 Velopack 安装包与便携版（默认读取 TwinPix.csproj 中的 Version）
+# Build installer and portable packages (output: Releases/)
 task pack
-
-# 指定版本号打包
-task pack VERSION=0.2.0
 ```
-
-NativeAOT 发布产物位于 `publish/`，Velopack 打包产物（`TwinPix-win-Setup.exe`、`TwinPix-win-Portable.zip` 及更新清单文件）位于 `Releases/`。
-
-## 使用说明
-
-1. 点击左上角图标或直接拖入多个图片、文件夹；
-2. 按需展开右上角设置面板调整算法、相似度阈值或默认保留策略（默认 `PHash · 92%`）；
-3. 点击运行按钮开始扫描；
-4. 核对每行自动推荐勾选的保留图片，通过单行右上角的「删除 / 忽略」或窗口右下角的批量删除按钮将未勾选图片移至回收站。
