@@ -23,22 +23,101 @@
     </Design.DataContext>
 
     <Grid RowDefinitions="Auto,*">
-        <!-- 标题栏区域：图标、标题与右侧系统按钮仍由窗口装饰绘制，这里只追加主题按钮 -->
+        <!-- 标题栏区域：图标、标题与右侧系统按钮仍由窗口装饰绘制，这里追加更新与主题按钮 -->
         <Grid Grid.Row="0"
               Height="{Binding $parent[Window].WindowDecorationMargin.Top}"
               ColumnDefinitions="*,Auto">
-            <Button Grid.Column="1"
-                    Classes="titlebar-btn"
-                    Margin="0,0,184,0"
-                    WindowDecorationProperties.ElementRole="User"
-                    Command="{Binding CycleThemeCommand}"
-                    ToolTip.Tip="{Binding ThemeToolTip}">
-                <Panel>
-                    <PathIcon Data="{StaticResource IconThemeSystem}" Width="14" Height="14" IsVisible="{Binding IsSystemTheme}" />
-                    <PathIcon Data="{StaticResource IconThemeLight}" Width="15" Height="15" IsVisible="{Binding IsLightTheme}" />
-                    <PathIcon Data="{StaticResource IconThemeDark}" Width="14" Height="14" IsVisible="{Binding IsDarkTheme}" />
-                </Panel>
-            </Button>
+            <StackPanel Grid.Column="1"
+                        Orientation="Horizontal"
+                        Margin="0,0,184,0"
+                        VerticalAlignment="Stretch">
+                <Button Classes="titlebar-btn"
+                        WindowDecorationProperties.ElementRole="User"
+                        ToolTip.Tip="{Binding UpdateToolTip}">
+                    <Grid Width="20" Height="20">
+                        <PathIcon Data="{StaticResource IconUpdate}"
+                                  Width="14"
+                                  Height="14"
+                                  HorizontalAlignment="Center"
+                                  VerticalAlignment="Center" />
+                        <Ellipse Width="7"
+                                 Height="7"
+                                 HorizontalAlignment="Right"
+                                 VerticalAlignment="Top"
+                                 Fill="{DynamicResource AccentFillColorDefaultBrush}"
+                                 IsVisible="{Binding HasUpdateAttention}" />
+                    </Grid>
+                    <Button.Flyout>
+                        <Flyout Placement="BottomEdgeAlignedRight">
+                            <StackPanel Width="260" Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="TwinPix"
+                                               FontWeight="SemiBold"
+                                               FontSize="13.5"
+                                               VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1"
+                                               Text="{Binding CurrentVersionText}"
+                                               FontSize="12"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               VerticalAlignment="Center" />
+                                </Grid>
+
+                                <TextBlock Text="{Binding UpdateStatusText}"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           TextWrapping="Wrap" />
+
+                                <ProgressBar Minimum="0"
+                                             Maximum="100"
+                                             Value="{Binding DownloadUpdateProgress}"
+                                             IsVisible="{Binding IsDownloadingUpdate}"
+                                             Height="4" />
+
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Button Content="检查更新"
+                                            Command="{Binding CheckForUpdatesCommand}"
+                                            IsVisible="{Binding ShowCheckForUpdatesButton}"
+                                            IsEnabled="{Binding CanCheckUpdatesAction}" />
+
+                                    <Button Classes="accent"
+                                            Content="下载更新"
+                                            Command="{Binding DownloadUpdateCommand}"
+                                            IsVisible="{Binding HasAvailableUpdate}" />
+
+                                    <Button Classes="accent"
+                                            Content="重启并更新"
+                                            Command="{Binding ApplyUpdateAndRestartCommand}"
+                                            IsVisible="{Binding IsUpdateReadyToRestart}" />
+
+                                    <Button Command="{Binding OpenReleasesPageCommand}"
+                                            ToolTip.Tip="在 GitHub 查看发布版本">
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <TextBlock Text="Releases" VerticalAlignment="Center" />
+                                            <PathIcon Data="{StaticResource IconOpenExternal}" Width="11" Height="11" />
+                                        </StackPanel>
+                                    </Button>
+                                </StackPanel>
+
+                                <CheckBox Content="启动时自动检查更新"
+                                          IsChecked="{Binding AutoCheckForUpdates}"
+                                          IsVisible="{Binding IsInstalledApp}"
+                                          FontSize="12" />
+                            </StackPanel>
+                        </Flyout>
+                    </Button.Flyout>
+                </Button>
+
+                <Button Classes="titlebar-btn"
+                        WindowDecorationProperties.ElementRole="User"
+                        Command="{Binding CycleThemeCommand}"
+                        ToolTip.Tip="{Binding ThemeToolTip}">
+                    <Panel>
+                        <PathIcon Data="{StaticResource IconThemeSystem}" Width="14" Height="14" IsVisible="{Binding IsSystemTheme}" />
+                        <PathIcon Data="{StaticResource IconThemeLight}" Width="15" Height="15" IsVisible="{Binding IsLightTheme}" />
+                        <PathIcon Data="{StaticResource IconThemeDark}" Width="14" Height="14" IsVisible="{Binding IsDarkTheme}" />
+                    </Panel>
+                </Button>
+            </StackPanel>
         </Grid>
 
         <Grid Grid.Row="1">

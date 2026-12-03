@@ -6,10 +6,12 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
+using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TwinPix.Models;
 using TwinPix.Services;
+using Velopack;
 
 namespace TwinPix.ViewModels;
 
@@ -21,6 +23,7 @@ public sealed partial class MainViewModel : ObservableObject
     private const int SettingsSaveDelayMs = 400;
 
     private readonly DuplicateScannerService _scanner = new();
+    private readonly UpdateService _updateService = new();
     private readonly HashSet<string> _sourcePathSet;
     private int _folderSourceCount;
     private int _fileSourceCount;
@@ -31,6 +34,8 @@ public sealed partial class MainViewModel : ObservableObject
     private CancellationTokenSource? _settingsSaveCts;
     private bool _isApplyingSettings;
     private bool _hasSettingsChanged;
+    private UpdateInfo? _availableUpdate;
+    private bool _hasAutoCheckedUpdates;
 
     public MainViewModel()
     {
@@ -47,6 +52,7 @@ public sealed partial class MainViewModel : ObservableObject
         ApplySettings(SettingsService.Load());
         _isApplyingSettings = false;
 
+        InitializeUpdateState();
         UpdateTotals();
     }
 
@@ -72,6 +78,8 @@ public sealed partial class MainViewModel : ObservableObject
             ? theme
             : AppThemeMode.System;
         ThemeService.Apply(ThemeMode);
+
+        AutoCheckForUpdates = settings.Update?.AutoCheck ?? true;
     }
 
     private AppSettings CaptureSettings() => new()
@@ -87,6 +95,10 @@ public sealed partial class MainViewModel : ObservableObject
             KeepStrategy = SelectedKeepStrategy.Strategy.ToString(),
             IncludeSubdirectories = IncludeSubdirectories,
             AspectRatioGuard = AspectRatioGuard
+        },
+        Update = new UpdateSettings
+        {
+            AutoCheck = AutoCheckForUpdates
         }
     };
 
@@ -141,6 +153,8 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnAspectRatioGuardChanged(bool value) => ScheduleSettingsSave();
 
     partial void OnThemeModeChanged(AppThemeMode value) => ScheduleSettingsSave();
+
+    partial void OnAutoCheckForUpdatesChanged(bool value) => ScheduleSettingsSave();
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsSystemTheme))]
@@ -231,6 +245,7 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(RequestRecycleCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReapplyRecommendationCommand))]
     [NotifyCanExecuteChangedFor(nameof(KeepAllImagesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyUpdateAndRestartCommand))]
     public partial bool IsScanning { get; set; }
 
     [ObservableProperty]
@@ -242,6 +257,7 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(ConfirmRecycleCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReapplyRecommendationCommand))]
     [NotifyCanExecuteChangedFor(nameof(KeepAllImagesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyUpdateAndRestartCommand))]
     public partial bool IsRecycling { get; set; }
 
     [ObservableProperty]
@@ -1115,5 +1131,204 @@ public sealed partial class MainViewModel : ObservableObject
         KeepAllImagesCommand.NotifyCanExecuteChanged();
         ResetWorkspaceCommand.NotifyCanExecuteChanged();
     }
+
+    public string CurrentVersionText => $"v{_updateService.CurrentVersion}";
+
+    public bool IsInstalledApp => _updateService.IsInstalled;
+
+    [ObservableProperty]
+    public partial bool AutoCheckForUpdates { get; set; } = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckUpdatesAction))]
+    [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadUpdateCommand))]
+    public partial bool IsCheckingForUpdates { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanCheckUpdatesAction))]
+    [NotifyCanExecuteChangedFor(nameof(CheckForUpdatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadUpdateCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyUpdateAndRestartCommand))]
+    public partial bool IsDownloadingUpdate { get; set; }
+
+    [ObservableProperty]
+    public partial int DownloadUpdateProgress { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdateAttention))]
+    [NotifyPropertyChangedFor(nameof(ShowCheckForUpdatesButton))]
+    [NotifyPropertyChangedFor(nameof(UpdateToolTip))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadUpdateCommand))]
+    public partial bool HasAvailableUpdate { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasUpdateAttention))]
+    [NotifyPropertyChangedFor(nameof(ShowCheckForUpdatesButton))]
+    [NotifyPropertyChangedFor(nameof(UpdateToolTip))]
+    [NotifyCanExecuteChangedFor(nameof(ApplyUpdateAndRestartCommand))]
+    public partial bool IsUpdateReadyToRestart { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(UpdateToolTip))]
+    public partial string? AvailableUpdateVersion { get; set; }
+
+    [ObservableProperty]
+    public partial string UpdateStatusText { get; set; } = string.Empty;
+
+    public bool HasUpdateAttention => HasAvailableUpdate || IsUpdateReadyToRestart;
+
+    public bool ShowCheckForUpdatesButton => IsInstalledApp && !HasAvailableUpdate && !IsUpdateReadyToRestart;
+
+    public bool CanCheckUpdatesAction => !IsCheckingForUpdates && !IsDownloadingUpdate;
+
+    public string UpdateToolTip => IsUpdateReadyToRestart
+        ? $"v{AvailableUpdateVersion} 已就绪，点击重启更新"
+        : HasAvailableUpdate
+            ? $"发现新版本 v{AvailableUpdateVersion}"
+            : $"更新 ({CurrentVersionText})";
+
+    private void InitializeUpdateState()
+    {
+        if (!_updateService.IsInstalled)
+        {
+            UpdateStatusText = "便携 / 开发模式";
+            return;
+        }
+
+        if (_updateService.PendingRestartAsset is { } pending)
+        {
+            AvailableUpdateVersion = pending.Version.ToString();
+            IsUpdateReadyToRestart = true;
+            UpdateStatusText = $"v{AvailableUpdateVersion} 已下载，重启后生效";
+            return;
+        }
+
+        UpdateStatusText = "点击检查新版本";
+    }
+
+    public void StartAutoUpdateCheckIfEnabled()
+    {
+        if (_hasAutoCheckedUpdates || !AutoCheckForUpdates || !_updateService.IsInstalled || IsUpdateReadyToRestart)
+        {
+            return;
+        }
+
+        _hasAutoCheckedUpdates = true;
+        _ = RunAutoUpdateCheckAsync();
+    }
+
+    private async Task RunAutoUpdateCheckAsync()
+    {
+        // 错开冷启动，避免影响首屏响应
+        await Task.Delay(2500);
+        await CheckForUpdatesInternalAsync(silent: true);
+    }
+
+    private bool CanCheckForUpdates() => _updateService.IsInstalled && !IsCheckingForUpdates && !IsDownloadingUpdate;
+
+    [RelayCommand(CanExecute = nameof(CanCheckForUpdates))]
+    private Task CheckForUpdatesAsync() => CheckForUpdatesInternalAsync(silent: false);
+
+    private async Task CheckForUpdatesInternalAsync(bool silent)
+    {
+        if (!_updateService.IsInstalled || IsCheckingForUpdates || IsDownloadingUpdate)
+        {
+            return;
+        }
+
+        IsCheckingForUpdates = true;
+        if (!silent)
+        {
+            UpdateStatusText = "正在检查更新…";
+        }
+
+        try
+        {
+            UpdateInfo? updateInfo = await _updateService.CheckForUpdatesAsync();
+            if (updateInfo is not null)
+            {
+                _availableUpdate = updateInfo;
+                AvailableUpdateVersion = updateInfo.TargetFullRelease.Version.ToString();
+                HasAvailableUpdate = true;
+                IsUpdateReadyToRestart = false;
+                UpdateStatusText = $"发现新版本 v{AvailableUpdateVersion}";
+            }
+            else
+            {
+                _availableUpdate = null;
+                AvailableUpdateVersion = null;
+                HasAvailableUpdate = false;
+                if (!IsUpdateReadyToRestart)
+                {
+                    UpdateStatusText = "已是最新版本";
+                }
+            }
+        }
+        catch
+        {
+            if (!silent)
+            {
+                UpdateStatusText = "检查失败，请稍后重试";
+            }
+        }
+        finally
+        {
+            IsCheckingForUpdates = false;
+        }
+    }
+
+    private bool CanDownloadUpdate() =>
+        _updateService.IsInstalled && HasAvailableUpdate && _availableUpdate is not null && !IsCheckingForUpdates && !IsDownloadingUpdate;
+
+    [RelayCommand(CanExecute = nameof(CanDownloadUpdate))]
+    private async Task DownloadUpdateAsync()
+    {
+        if (_availableUpdate is not { } updateInfo || IsDownloadingUpdate)
+        {
+            return;
+        }
+
+        IsDownloadingUpdate = true;
+        DownloadUpdateProgress = 0;
+        UpdateStatusText = $"正在下载 v{AvailableUpdateVersion} (0%)";
+
+        try
+        {
+            await _updateService.DownloadUpdatesAsync(updateInfo, progress =>
+            {
+                Dispatcher.UIThread.Post(() =>
+                {
+                    DownloadUpdateProgress = progress;
+                    UpdateStatusText = $"正在下载 v{AvailableUpdateVersion} ({progress}%)";
+                });
+            });
+
+            HasAvailableUpdate = false;
+            IsUpdateReadyToRestart = true;
+            DownloadUpdateProgress = 100;
+            UpdateStatusText = $"v{AvailableUpdateVersion} 已就绪";
+        }
+        catch
+        {
+            UpdateStatusText = "下载失败，请稍后重试";
+        }
+        finally
+        {
+            IsDownloadingUpdate = false;
+        }
+    }
+
+    private bool CanApplyUpdateAndRestart() => _updateService.IsInstalled && IsUpdateReadyToRestart && !IsDownloadingUpdate && IsIdle;
+
+    [RelayCommand(CanExecute = nameof(CanApplyUpdateAndRestart))]
+    private void ApplyUpdateAndRestart()
+    {
+        FlushPendingSettings();
+        _updateService.ApplyUpdatesAndRestart(_availableUpdate);
+    }
+
+    [RelayCommand]
+    private void OpenReleasesPage() => UpdateService.OpenReleasesPage();
 }
 

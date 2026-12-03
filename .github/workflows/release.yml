@@ -1,0 +1,149 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: '直接公开发布 Release（取消勾选则创建为草稿 Draft）'
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  # 未来扩展 macOS / Linux 时，可并列新增 release-osx / release-linux 作业，
+  # 借助 vpk upload github --merge 将各平台产物合并至同一个 Release。
+  release-win-x64:
+    name: Build & Release (win-x64)
+    runs-on: windows-latest
+    env:
+      APP_ID: TwinPix
+      APP_TITLE: TwinPix
+      APP_AUTHORS: ColdWind
+      APP_ICON: TwinPix/Assets/twinpix.ico
+      PROJECT: TwinPix/TwinPix.csproj
+      RUNTIME: win-x64
+      CHANNEL: win
+      REPO_URL: https://github.com/${{ github.repository }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Resolve and validate version
+        id: version
+        shell: pwsh
+        run: |
+          $csprojVersion = (dotnet msbuild $env:PROJECT -getProperty:Version).Trim()
+          if ([string]::IsNullOrWhiteSpace($csprojVersion)) {
+            Write-Error "无法从 $env:PROJECT 读取 <Version> 属性。"
+            exit 1
+          }
+
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tagName = $env:GITHUB_REF_NAME
+            $tagVersion = $tagName -replace '^v', ''
+            if ($tagVersion -ne $csprojVersion) {
+              Write-Error "版本号不一致：Git tag 为 '$tagName' ($tagVersion)，但 $env:PROJECT 中的 <Version> 为 '$csprojVersion'。"
+              exit 1
+            }
+          }
+
+          $isPrerelease = $csprojVersion.Contains('-')
+          "value=$csprojVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "tag=v$csprojVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          "is_prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+          Write-Host "Validated release version: $csprojVersion (tag: v$csprojVersion, prerelease: $isPrerelease)"
+
+      - name: Restore NuGet packages and local dotnet tools
+        shell: pwsh
+        run: |
+          dotnet restore $env:PROJECT
+          dotnet tool restore
+
+      - name: Download previous Velopack release for delta generation
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path ./Releases -Force | Out-Null
+          $downloadArgs = @(
+            'vpk', 'download', 'github',
+            '--repoUrl', $env:REPO_URL,
+            '--token', $env:GITHUB_TOKEN,
+            '--channel', $env:CHANNEL,
+            '--outputDir', './Releases'
+          )
+          if ('${{ steps.version.outputs.is_prerelease }}' -eq 'true') {
+            $downloadArgs += '--pre'
+          }
+          & dotnet @downloadArgs
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "未找到该通道的历史 Release（首次发布时属于正常现象），将直接生成全量安装包。"
+            $global:LASTEXITCODE = 0
+          }
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish NativeAOT binary
+        shell: pwsh
+        run: |
+          if (Test-Path './publish') { Remove-Item -Path './publish' -Recurse -Force }
+          dotnet publish $env:PROJECT `
+            -o ./publish `
+            --configuration Release `
+            --runtime $env:RUNTIME `
+            --self-contained true `
+            -p:PublishAot=true `
+            -p:Version=${{ steps.version.outputs.value }}
+          Get-ChildItem -Path './publish' -Filter '*.pdb' -File -Recurse | Remove-Item -Force
+
+      - name: Pack Velopack installer and update packages
+        shell: pwsh
+        run: |
+          dotnet vpk pack `
+            --packId $env:APP_ID `
+            --packVersion ${{ steps.version.outputs.value }} `
+            --packDir ./publish `
+            --mainExe "$($env:APP_ID).exe" `
+            --packTitle $env:APP_TITLE `
+            --packAuthors $env:APP_AUTHORS `
+            --icon $env:APP_ICON `
+            --runtime $env:RUNTIME `
+            --channel $env:CHANNEL `
+            --outputDir ./Releases
+
+      - name: Upload release assets to GitHub Releases
+        shell: pwsh
+        run: |
+          $uploadArgs = @(
+            'vpk', 'upload', 'github',
+            '--repoUrl', $env:REPO_URL,
+            '--token', $env:GITHUB_TOKEN,
+            '--channel', $env:CHANNEL,
+            '--outputDir', './Releases',
+            '--tag', '${{ steps.version.outputs.tag }}',
+            '--targetCommitish', '${{ github.sha }}',
+            '--releaseName', "$($env:APP_TITLE) ${{ steps.version.outputs.tag }}",
+            '--merge'
+          )
+          if ('${{ steps.version.outputs.is_prerelease }}' -eq 'true') {
+            $uploadArgs += '--pre'
+          }
+          $shouldPublish = '${{ github.event_name }}' -ne 'workflow_dispatch' -or '${{ inputs.publish }}' -eq 'true'
+          if ($shouldPublish) {
+            $uploadArgs += '--publish'
+          }
+          & dotnet @uploadArgs
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

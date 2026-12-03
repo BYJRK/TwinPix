@@ -6,11 +6,18 @@ public sealed class AppSettings
     public AppearanceSettings Appearance { get; set; } = new();
 
     public ScanSettings Scan { get; set; } = new();
+
+    public UpdateSettings Update { get; set; } = new();
 }
 
 public sealed class AppearanceSettings
 {
     public string Theme { get; set; } = nameof(AppThemeMode.System);
+}
+
+public sealed class UpdateSettings
+{
+    public bool AutoCheck { get; set; } = true;
 }
 
 public sealed class ScanSettings

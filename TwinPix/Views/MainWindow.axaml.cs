@@ -72,6 +72,12 @@ public partial class MainWindow : Window
         }
     }
 
+    protected override void OnOpened(EventArgs e)
+    {
+        base.OnOpened(e);
+        _observedViewModel?.StartAutoUpdateCheckIfEnabled();
+    }
+
     protected override void OnClosing(WindowClosingEventArgs e)
     {
         if (!_allowClose
