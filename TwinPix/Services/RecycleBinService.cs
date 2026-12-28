@@ -59,6 +59,15 @@ public static partial class RecycleBinService
     [LibraryImport("shell32.dll", EntryPoint = "SHFileOperationW")]
     private static partial int SHFileOperation32(ref SHFILEOPSTRUCT32 lpFileOp);
 
+    [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint ILCreateFromPathW(string pszPath);
+
+    [LibraryImport("shell32.dll")]
+    private static partial void ILFree(nint pidl);
+
+    [LibraryImport("shell32.dll")]
+    private static partial int SHOpenFolderAndSelectItems(nint pidlFolder, uint cidl, nint apidl, uint dwFlags);
+
     public static Task<RecycleOperationResult> MoveToRecycleBinAsync(
         IReadOnlyList<(string FilePath, long SizeBytes)> items,
         CancellationToken cancellationToken = default)
@@ -261,12 +270,10 @@ public static partial class RecycleBinService
         {
             if (OperatingSystem.IsWindows())
             {
-                Process.Start(new ProcessStartInfo
-                {
-                    FileName = "explorer.exe",
-                    Arguments = $"/select,\"{filePath}\"",
-                    UseShellExecute = true
-                });
+                // Shell 接口要求 STA 线程；单独开线程，避免慢速磁盘或网络路径阻塞界面
+                var thread = new Thread(() => SelectInWindowsExplorer(filePath)) { IsBackground = true };
+                thread.SetApartmentState(ApartmentState.STA);
+                thread.Start();
             }
             else if (OperatingSystem.IsMacOS())
             {
@@ -280,6 +287,40 @@ public static partial class RecycleBinService
                     Process.Start("xdg-open", [dir]);
                 }
             }
+        }
+        catch
+        {
+            // 忽略外部资源管理器启动异常
+        }
+    }
+
+    // explorer.exe /select 在新开窗口时经常不选中文件，且不会复用已打开的窗口，仅作为后备
+    private static void SelectInWindowsExplorer(string filePath)
+    {
+        try
+        {
+            nint pidl = ILCreateFromPathW(filePath);
+            if (pidl != 0)
+            {
+                try
+                {
+                    if (SHOpenFolderAndSelectItems(pidl, 0, 0, 0) >= 0)
+                    {
+                        return;
+                    }
+                }
+                finally
+                {
+                    ILFree(pidl);
+                }
+            }
+
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = "explorer.exe",
+                Arguments = $"/select,\"{filePath}\"",
+                UseShellExecute = true
+            });
         }
         catch
         {
