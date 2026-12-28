@@ -1,8 +1,10 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Threading;
 using Avalonia.Media.Imaging;
 using ImageMagick;
+using Microsoft.Win32.SafeHandles;
 using TwinPix.Models;
 
 namespace TwinPix.Services;
@@ -12,6 +14,9 @@ namespace TwinPix.Services;
 /// </summary>
 public static class MagickImageService
 {
+    // 更大的文件以解码耗时为主，读入内存几乎没有收益，却会让每个线程长期占用一块大缓冲区
+    private const long MaxInMemoryFileBytes = 8 * 1024 * 1024;
+
     private static int _initialized;
 
     /// <summary>
@@ -70,11 +75,16 @@ public static class MagickImageService
         originalHeight = 0;
         formatName = string.Empty;
         perceptualHash = 0UL;
+        byte[]? buffer = null;
 
         try
         {
-            // 先通过微秒级文件头 Ping 获取未缩放的真实宽高和格式
-            var headerInfo = new MagickImageInfo(filePath);
+            // ImageMagick 按路径打开文件时存在进程级串行区，会让多数线程空等；改为自行读入内存后再解码
+            buffer = TryReadToPooledBuffer(filePath, out int fileLength);
+            ReadOnlySpan<byte> fileData = buffer.AsSpan(0, fileLength);
+
+            // 先读取文件头获取未缩放的真实宽高和格式
+            var headerInfo = buffer is null ? new MagickImageInfo(filePath) : new MagickImageInfo(fileData);
             (originalWidth, originalHeight) = NormalizeOrientedDimensions(
                 (int)headerInfo.Width,
                 (int)headerInfo.Height,
@@ -104,7 +114,9 @@ public static class MagickImageService
                 readSettings.SetDefine(MagickFormat.Jpeg, "size", "256x256");
             }
 
-            using var image = new MagickImage(filePath, readSettings);
+            using var image = buffer is null
+                ? new MagickImage(filePath, readSettings)
+                : new MagickImage(fileData, readSettings);
 
             // 按 EXIF 旋转标记自动摆正，保证带旋转信息的手机原片与导出图一致
             image.AutoOrient();
@@ -164,6 +176,56 @@ public static class MagickImageService
         catch
         {
             return false;
+        }
+        finally
+        {
+            if (buffer is not null)
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 将适合内存解码的文件读入池化缓冲区；不适合时返回 null，由调用方按路径解码。
+    /// </summary>
+    private static byte[]? TryReadToPooledBuffer(string filePath, out int length)
+    {
+        length = 0;
+        if (!ImageFormatCatalog.IsIdentifiableByContent(filePath))
+        {
+            return null;
+        }
+
+        using SafeFileHandle handle = File.OpenHandle(
+            filePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.Read,
+            FileOptions.SequentialScan);
+
+        long fileSize = RandomAccess.GetLength(handle);
+        if (fileSize is 0 or > MaxInMemoryFileBytes)
+        {
+            return null;
+        }
+
+        byte[] buffer = ArrayPool<byte>.Shared.Rent((int)fileSize);
+        try
+        {
+            int read;
+            while (length < fileSize
+                && (read = RandomAccess.Read(handle, buffer.AsSpan(length, (int)fileSize - length), length)) > 0)
+            {
+                length += read;
+            }
+
+            return buffer;
+        }
+        catch
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+            throw;
         }
     }
 

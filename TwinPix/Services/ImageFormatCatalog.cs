@@ -49,6 +49,19 @@ public static class ImageFormatCatalog
             || ext.Equals(".jfif", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// 是否为仅凭文件内容即可可靠识别的常见格式。RAW、TGA 等需要借助扩展名识别，不能脱离路径解码。
+    /// </summary>
+    public static bool IsIdentifiableByContent(ReadOnlySpan<char> path)
+    {
+        ReadOnlySpan<char> ext = Path.GetExtension(path);
+        return IsJpegExtension(path)
+            || ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static string FormatFileSize(long bytes)
     {
         return bytes switch
