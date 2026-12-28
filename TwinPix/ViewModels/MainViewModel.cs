@@ -21,6 +21,7 @@ public sealed partial class MainViewModel : ObservableObject
     private const uint PreviewMaxSize = 2560;
     private const string DefaultEmptyStateSubtitle = "也可以直接把文件或文件夹拖进窗口";
     private const int SettingsSaveDelayMs = 400;
+    private const int PreviewActionGuardMs = 400;
 
     private readonly HashCacheService _hashCache = new();
     private readonly DuplicateScannerService _scanner;
@@ -254,6 +255,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
+    [NotifyPropertyChangedFor(nameof(CanActOnPreviewGroup))]
     [NotifyPropertyChangedFor(nameof(IsThresholdEnabled))]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     [NotifyCanExecuteChangedFor(nameof(RunScanCommand))]
@@ -269,6 +271,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
+    [NotifyPropertyChangedFor(nameof(CanActOnPreviewGroup))]
     [NotifyCanExecuteChangedFor(nameof(RunScanCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearHashCacheCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearSourcesCommand))]
@@ -302,11 +305,17 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasComparisonPair))]
     [NotifyPropertyChangedFor(nameof(CanShiftPreview))]
+    [NotifyPropertyChangedFor(nameof(PreviewSimilarityText))]
     public partial DuplicateItemViewModel? PreviewLeftItem { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasComparisonPair))]
+    [NotifyPropertyChangedFor(nameof(PreviewSimilarityText))]
     public partial DuplicateItemViewModel? PreviewRightItem { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanActOnPreviewGroup))]
+    public partial bool IsPreviewActionReady { get; set; } = true;
 
     [ObservableProperty]
     public partial WriteableBitmap? PreviewLeftBitmap { get; set; }
@@ -367,6 +376,23 @@ public sealed partial class MainViewModel : ObservableObject
     public bool HasComparisonPair => PreviewLeftItem is not null && PreviewRightItem is not null;
 
     public bool CanShiftPreview => PreviewLeftItem is { ParentGroup.Items.Count: > 2 };
+
+    public bool CanActOnPreviewGroup => IsIdle && IsPreviewActionReady;
+
+    // 列表中的相似度均相对于基准图；对比界面的两张图可能都不是基准图，因此按当前这一对重新计算
+    public string PreviewSimilarityText
+    {
+        get
+        {
+            if (PreviewLeftItem is not { } left || PreviewRightItem is not { } right)
+            {
+                return string.Empty;
+            }
+
+            int distance = SimdImageHasher.HammingDistance(left.Record.PerceptualHash, right.Record.PerceptualHash);
+            return $"相似度 {SimdImageHasher.DistanceToSimilarityPercent(distance):F1}%";
+        }
+    }
 
     public bool IsPreset97 => SelectedAlgorithm.SupportsThreshold && SimilarityThresholdPercent == 97;
 
@@ -807,6 +833,33 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void OpenComparisonPreview(DuplicateItemViewModel clickedItem)
     {
+        IsPreviewActionReady = true;
+        _ = ShowComparisonPreviewAsync(clickedItem);
+    }
+
+    // 处理完当前组后继续对比后续的组，没有后续时返回列表
+    private async Task AdvancePreviewAsync(int groupIndex)
+    {
+        if (groupIndex >= DuplicateGroups.Count || DuplicateGroups[groupIndex].AnchorOrRecommendedItem is not { } item)
+        {
+            ClosePreview();
+            return;
+        }
+
+        // 新图片显示之前禁用删除与忽略，防止连续点击误处理尚未看到的下一组
+        IsPreviewActionReady = false;
+        try
+        {
+            await Task.WhenAll(ShowComparisonPreviewAsync(item), Task.Delay(PreviewActionGuardMs));
+        }
+        finally
+        {
+            IsPreviewActionReady = true;
+        }
+    }
+
+    private Task ShowComparisonPreviewAsync(DuplicateItemViewModel clickedItem)
+    {
         DuplicateGroupViewModel group = clickedItem.ParentGroup;
         DuplicateItemViewModel? anchor = group.AnchorOrRecommendedItem;
 
@@ -831,7 +884,7 @@ public sealed partial class MainViewModel : ObservableObject
         _isLeftPreviewLoaded = false;
         IsPreviewOpen = true;
 
-        _ = LoadPreviewBitmapsAsync(loadLeft: true);
+        return LoadPreviewBitmapsAsync(loadLeft: true);
     }
 
     [RelayCommand]
@@ -984,13 +1037,8 @@ public sealed partial class MainViewModel : ObservableObject
         }
 
         int count = group.Items.Count;
-        int groupNo = group.GroupNumber;
-
-        if (IsPreviewOpen && ((PreviewLeftItem is not null && ReferenceEquals(PreviewLeftItem.ParentGroup, group))
-            || (PreviewRightItem is not null && ReferenceEquals(PreviewRightItem.ParentGroup, group))))
-        {
-            ClosePreview();
-        }
+        int groupIndex = DuplicateGroups.IndexOf(group);
+        bool isPreviewing = IsPreviewingGroup(group);
 
         if (DuplicateGroups.Remove(group))
         {
@@ -1002,8 +1050,16 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             StatusMessage = $"已忽略 1 组（{count} 张全部保留）";
+
+            if (isPreviewing)
+            {
+                _ = AdvancePreviewAsync(groupIndex);
+            }
         }
     }
+
+    private bool IsPreviewingGroup(DuplicateGroupViewModel group)
+        => IsPreviewOpen && ReferenceEquals(PreviewLeftItem?.ParentGroup, group);
 
     [RelayCommand]
     private void CancelConfirmRecycle()
@@ -1056,11 +1112,8 @@ public sealed partial class MainViewModel : ObservableObject
 
             ThumbnailLoader.RemoveFromCache(deletedSet);
 
-            if (IsPreviewOpen && ((PreviewLeftItem is not null && deletedSet.Contains(PreviewLeftItem.FilePath))
-                || (PreviewRightItem is not null && deletedSet.Contains(PreviewRightItem.FilePath))))
-            {
-                ClosePreview();
-            }
+            DuplicateGroupViewModel? previewedGroup = targetGroups.FirstOrDefault(IsPreviewingGroup);
+            int previewedIndex = previewedGroup is null ? -1 : DuplicateGroups.IndexOf(previewedGroup);
 
             foreach (DuplicateGroupViewModel group in targetGroups.ToList())
             {
@@ -1085,6 +1138,21 @@ public sealed partial class MainViewModel : ObservableObject
 
             UpdateTotals();
             IsConfirmRecycleOpen = false;
+
+            if (previewedGroup is not null)
+            {
+                if (result.FailedPaths.Count > 0)
+                {
+                    // 返回列表，让底栏的失败信息可见
+                    ClosePreview();
+                }
+                else
+                {
+                    // 保留多张时该组仍在列表中，需要跳过它
+                    int nextIndex = DuplicateGroups.Contains(previewedGroup) ? previewedIndex + 1 : previewedIndex;
+                    _ = AdvancePreviewAsync(nextIndex);
+                }
+            }
 
             if (DuplicateGroups.Count == 0)
             {

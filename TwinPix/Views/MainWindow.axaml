@@ -861,13 +861,43 @@
                     IsVisible="{Binding IsPreviewOpen}"
                     Padding="14,12">
                 <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
-                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto,*" ColumnSpacing="10">
                         <TextBlock Text="加载中…"
                                    FontSize="12"
                                    Foreground="{DynamicResource TextFillColorTertiaryBrush}"
                                    IsVisible="{Binding IsPreviewLoading}"
                                    VerticalAlignment="Center" />
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding PreviewSimilarityText}"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="2"
+                                    Orientation="Horizontal"
+                                    Spacing="5"
+                                    HorizontalAlignment="Right">
+                            <Button Command="{Binding PreviewLeftItem.ParentGroup.DeleteUncheckedInGroupCommand}"
+                                    IsEnabled="{Binding CanActOnPreviewGroup}"
+                                    Height="32"
+                                    Padding="10,0"
+                                    VerticalContentAlignment="Center"
+                                    ToolTip.Tip="删除本组未保留的图片">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <PathIcon Data="{StaticResource IconDelete}" Width="14" Height="14" />
+                                    <TextBlock Text="{Binding PreviewLeftItem.ParentGroup.RecycleCount, StringFormat='{}{0} 张'}"
+                                               FontSize="12"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                            <Button Classes="icon-btn"
+                                    Command="{Binding PreviewLeftItem.ParentGroup.IgnoreGroupCommand}"
+                                    IsEnabled="{Binding CanActOnPreviewGroup}"
+                                    ToolTip.Tip="忽略本组">
+                                <PathIcon Data="{StaticResource IconIgnore}" Width="14" Height="14" />
+                            </Button>
+                            <Border Width="1"
+                                    Height="18"
+                                    Margin="5,0"
+                                    Background="{DynamicResource DividerStrokeColorDefaultBrush}" />
                             <Button Classes="icon-btn"
                                     Command="{Binding ShiftPreviewComparisonCommand}"
                                     CommandParameter="-1"
@@ -936,14 +966,18 @@
                                           Content="保留"
                                           FontWeight="SemiBold"
                                           VerticalAlignment="Center" />
-                                <StackPanel Grid.Column="1" Spacing="2" MinWidth="0">
+                                <StackPanel Grid.Column="1"
+                                            Spacing="2"
+                                            MinWidth="0"
+                                            Background="Transparent"
+                                            ToolTip.Tip="{Binding PreviewLeftItem.FilePath}">
                                     <TextBlock Text="{Binding PreviewLeftItem.FileName}"
                                                FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding PreviewLeftItem.FilePath}"
+                                    <TextBlock Text="{Binding PreviewLeftItem.DirectoryPath}"
                                                FontSize="11"
                                                Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                               TextTrimming="CharacterEllipsis" />
+                                               TextTrimming="PathSegmentEllipsis" />
                                 </StackPanel>
                                 <TextBlock Grid.Column="2"
                                            Text="{Binding PreviewLeftItem.CompactSpecText}"
@@ -966,14 +1000,18 @@
                                           Content="保留"
                                           FontWeight="SemiBold"
                                           VerticalAlignment="Center" />
-                                <StackPanel Grid.Column="1" Spacing="2" MinWidth="0">
+                                <StackPanel Grid.Column="1"
+                                            Spacing="2"
+                                            MinWidth="0"
+                                            Background="Transparent"
+                                            ToolTip.Tip="{Binding PreviewRightItem.FilePath}">
                                     <TextBlock Text="{Binding PreviewRightItem.FileName}"
                                                FontWeight="SemiBold"
                                                TextTrimming="CharacterEllipsis" />
-                                    <TextBlock Text="{Binding PreviewRightItem.FilePath}"
+                                    <TextBlock Text="{Binding PreviewRightItem.DirectoryPath}"
                                                FontSize="11"
                                                Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                               TextTrimming="CharacterEllipsis" />
+                                               TextTrimming="PathSegmentEllipsis" />
                                 </StackPanel>
                                 <TextBlock Grid.Column="2"
                                            Text="{Binding PreviewRightItem.CompactSpecText}"
