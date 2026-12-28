@@ -471,6 +471,28 @@
                                       IsEnabled="{Binding IsThresholdEnabled}"
                                       VerticalAlignment="Center"
                                       ToolTip.Tip="避免横图与竖图被误判为重复" />
+
+                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <CheckBox Content="缓存哈希"
+                                          IsChecked="{Binding IsHashCacheEnabled}"
+                                          IsEnabled="{Binding IsIdle}"
+                                          VerticalAlignment="Center"
+                                          ToolTip.Tip="再次扫描时跳过未改动的图片" />
+
+                                <TextBlock Text="{Binding HashCacheSummaryText}"
+                                           IsVisible="{Binding IsHashCacheEnabled}"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                           VerticalAlignment="Center" />
+
+                                <Button Classes="icon-btn-sm"
+                                        Command="{Binding ClearHashCacheCommand}"
+                                        IsVisible="{Binding IsHashCacheEnabled}"
+                                        VerticalAlignment="Center"
+                                        ToolTip.Tip="清除缓存">
+                                    <PathIcon Data="{StaticResource IconDelete}" Width="13" Height="13" />
+                                </Button>
+                            </StackPanel>
                         </StackPanel>
                     </Grid>
                 </Border>

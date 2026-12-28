@@ -11,14 +11,14 @@ public static class SettingsService
 {
     private static readonly object WriteLock = new();
 
-    private static readonly string SettingsDirectory = Path.Combine(
+    internal static readonly string DataDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "TwinPix");
 
-    private static readonly string SettingsFilePath = Path.Combine(SettingsDirectory, "settings.toml");
+    private static readonly string SettingsFilePath = Path.Combine(DataDirectory, "settings.toml");
 
     // 早期版本仅保存主题的纯文本文件，首次加载时迁移
-    private static readonly string LegacyThemeFilePath = Path.Combine(SettingsDirectory, "theme.txt");
+    private static readonly string LegacyThemeFilePath = Path.Combine(DataDirectory, "theme.txt");
 
     public static AppSettings Load()
     {
@@ -58,7 +58,7 @@ public static class SettingsService
 
             lock (WriteLock)
             {
-                Directory.CreateDirectory(SettingsDirectory);
+                Directory.CreateDirectory(DataDirectory);
                 string tempPath = SettingsFilePath + ".tmp";
                 File.WriteAllText(tempPath, toml);
                 File.Move(tempPath, SettingsFilePath, overwrite: true);

@@ -14,8 +14,11 @@ namespace TwinPix.Services;
 /// <summary>
 /// 多线程高吞吐图片扫描、字节预折叠去重与 SIMD 聚类服务。
 /// </summary>
-public sealed class DuplicateScannerService
+public sealed class DuplicateScannerService(HashCacheService hashCache)
 {
+    // 多线程解码时，每张图片的固定开销（打开文件、解析文件头等）实测约等于多处理 2 MB 数据
+    private const long DecodeOverheadBytes = 2 * 1024 * 1024;
+
     private readonly record struct CandidateFile(
         string FullPath,
         long SizeBytes,
@@ -39,16 +42,20 @@ public sealed class DuplicateScannerService
         if (candidates.Count < 2)
         {
             stopwatch.Stop();
-            return new ScanSummaryResult([], candidates.Count, 0, 0, stopwatch.Elapsed);
+            return new ScanSummaryResult([], candidates.Count, 0, 0, 0, stopwatch.Elapsed);
         }
 
         int maxParallelism = options.MaxDegreeOfParallelism > 0
             ? options.MaxDegreeOfParallelism
             : Math.Max(1, Environment.ProcessorCount - 1);
 
+        using HashCacheSession? cache = options.UseHashCache
+            ? await Task.Run(() => hashCache.TryOpen(options.Algorithm), cancellationToken).ConfigureAwait(false)
+            : null;
+
         ScanSummaryResult result = options.Algorithm == HashAlgorithmKind.Exact
-            ? await RunExactScanAsync(candidates, options, maxParallelism, stopwatch, progress, cancellationToken).ConfigureAwait(false)
-            : await RunPerceptualScanAsync(candidates, options, maxParallelism, stopwatch, progress, cancellationToken).ConfigureAwait(false);
+            ? await RunExactScanAsync(candidates, options, cache, maxParallelism, stopwatch, progress, cancellationToken).ConfigureAwait(false)
+            : await RunPerceptualScanAsync(candidates, options, cache, maxParallelism, stopwatch, progress, cancellationToken).ConfigureAwait(false);
 
         return result;
     }
@@ -56,6 +63,7 @@ public sealed class DuplicateScannerService
     private static async Task<ScanSummaryResult> RunExactScanAsync(
         List<CandidateFile> candidates,
         ScanOptions options,
+        HashCacheSession? cache,
         int maxParallelism,
         Stopwatch stopwatch,
         IProgress<ScanProgressReport>? progress,
@@ -72,16 +80,21 @@ public sealed class DuplicateScannerService
         if (sizeColliding.Count < 2)
         {
             stopwatch.Stop();
-            return new ScanSummaryResult([], candidates.Count, skippedBySize, 0, stopwatch.Elapsed);
+            return new ScanSummaryResult([], candidates.Count, skippedBySize, 0, 0, stopwatch.Elapsed);
         }
 
+        Dictionary<string, CachedImage> cached = await LoadCachedAsync(cache, sizeColliding, cancellationToken).ConfigureAwait(false);
         var hashedBag = new ConcurrentBag<(CandidateFile File, ulong ExactHash)>();
+        List<CandidateFile> filesToHash = TakeCachedExactHashes(sizeColliding, cached, hashedBag);
+        int cachedCount = hashedBag.Count;
         int processed = 0;
         int failed = 0;
         long lastReportTicks = 0;
+        long processedWork = 0;
+        long totalWork = filesToHash.Sum(f => f.SizeBytes);
 
         await Parallel.ForEachAsync(
-            sizeColliding,
+            filesToHash,
             new ParallelOptions
             {
                 MaxDegreeOfParallelism = maxParallelism,
@@ -94,20 +107,24 @@ public sealed class DuplicateScannerService
                 {
                     ulong xxHash = SimdImageHasher.ComputeFileXxHash3(candidate.FullPath);
                     hashedBag.Add((candidate, xxHash));
+                    cache?.StoreExact(candidate.FullPath, candidate.SizeBytes, candidate.LastWriteUtc, xxHash);
                 }
                 catch
                 {
                     Interlocked.Increment(ref failed);
                 }
 
+                long doneWork = Interlocked.Add(ref processedWork, candidate.SizeBytes);
                 int done = Interlocked.Increment(ref processed);
                 ReportProgressThrottled(
                     progress,
                     ref lastReportTicks,
                     "正在计算 AVX2 XxHash3 字节指纹…",
                     done,
-                    sizeColliding.Count,
-                    failed);
+                    filesToHash.Count,
+                    failed,
+                    (double)doneWork / totalWork,
+                    cachedCount);
 
                 return ValueTask.CompletedTask;
             }).ConfigureAwait(false);
@@ -170,17 +187,20 @@ public sealed class DuplicateScannerService
             .ToList();
 
         stopwatch.Stop();
-        return new ScanSummaryResult(groups, candidates.Count, skippedBySize, failed, stopwatch.Elapsed);
+        return new ScanSummaryResult(groups, candidates.Count, skippedBySize, cachedCount, failed, stopwatch.Elapsed);
     }
 
     private static async Task<ScanSummaryResult> RunPerceptualScanAsync(
         List<CandidateFile> candidates,
         ScanOptions options,
+        HashCacheSession? cache,
         int maxParallelism,
         Stopwatch stopwatch,
         IProgress<ScanProgressReport>? progress,
         CancellationToken cancellationToken)
     {
+        Dictionary<string, CachedImage> cached = await LoadCachedAsync(cache, candidates, cancellationToken).ConfigureAwait(false);
+
         // 第一阶段：对相同字节大小的文件先做 XxHash3 预折叠，完全相同的字节副本只解码 1 次像素！
         var sizeGroups = candidates.GroupBy(c => c.SizeBytes).ToList();
         var uniqueSizeFiles = new List<(CandidateFile Rep, List<CandidateFile>? Duplicates, ulong ExactHash)>(candidates.Count);
@@ -205,9 +225,10 @@ public sealed class DuplicateScannerService
         {
             progress?.Report(new ScanProgressReport("正在预筛相同大小的文件副本…", 0, collidingCandidates.Count, 0));
             var exactHashed = new ConcurrentBag<(CandidateFile File, ulong Hash)>();
+            List<CandidateFile> filesToHash = TakeCachedExactHashes(collidingCandidates, cached, exactHashed);
 
             await Parallel.ForEachAsync(
-                collidingCandidates,
+                filesToHash,
                 new ParallelOptions
                 {
                     MaxDegreeOfParallelism = maxParallelism,
@@ -220,6 +241,7 @@ public sealed class DuplicateScannerService
                     {
                         ulong h = SimdImageHasher.ComputeFileXxHash3(file.FullPath);
                         exactHashed.Add((file, h));
+                        cache?.StoreExact(file.FullPath, file.SizeBytes, file.LastWriteUtc, h);
                     }
                     catch
                     {
@@ -231,7 +253,10 @@ public sealed class DuplicateScannerService
 
             foreach (var exactBucket in exactHashed.GroupBy(x => (x.File.SizeBytes, x.Hash)))
             {
-                List<(CandidateFile File, ulong Hash)> list = exactBucket.ToList();
+                // 内容相同的副本中只要有一份已缓存感知哈希，就以它为代表，整组都无需解码
+                List<(CandidateFile File, ulong Hash)> list = exactBucket
+                    .OrderByDescending(x => HasPerceptualHash(x.File))
+                    .ToList();
                 CandidateFile rep = list[0].File;
                 List<CandidateFile>? extras = list.Count > 1
                     ? list.Skip(1).Select(x => x.File).ToList()
@@ -248,14 +273,31 @@ public sealed class DuplicateScannerService
 
         // 第二阶段：多线程并行解码代表图像并计算 SIMD 64-bit 感知哈希
         var scannedRecords = new ConcurrentBag<ScannedImageRecord>();
-        int decodedCount = 0;
-        int totalToDecode = uniqueSizeFiles.Count;
-        long lastReportTicks = 0;
+        var filesToDecode = new List<(CandidateFile Rep, List<CandidateFile>? Duplicates, ulong ExactHash)>(uniqueSizeFiles.Count);
 
-        progress?.Report(new ScanProgressReport("正在并行解码图片与计算感知哈希…", 0, totalToDecode, failed));
+        foreach (var workItem in uniqueSizeFiles)
+        {
+            if (cached.TryGetValue(workItem.Rep.FullPath, out CachedImage entry) && entry.PerceptualHash is { } hash)
+            {
+                AddRecords(workItem, entry.Width, entry.Height, entry.FormatName, hash);
+            }
+            else
+            {
+                filesToDecode.Add(workItem);
+            }
+        }
+
+        int cachedCount = scannedRecords.Count;
+        int decodedCount = 0;
+        int totalToDecode = filesToDecode.Count;
+        long lastReportTicks = 0;
+        long processedWork = 0;
+        long totalWork = filesToDecode.Sum(f => EstimateDecodeWork(f.Rep.SizeBytes));
+
+        progress?.Report(new ScanProgressReport("正在并行解码图片与计算感知哈希…", 0, totalToDecode, failed, CachedFiles: cachedCount));
 
         await Parallel.ForEachAsync(
-            uniqueSizeFiles,
+            filesToDecode,
             new ParallelOptions
             {
                 MaxDegreeOfParallelism = maxParallelism,
@@ -273,15 +315,7 @@ public sealed class DuplicateScannerService
                     out string formatName,
                     out ulong pHash))
                 {
-                    scannedRecords.Add(CreateRecord(workItem.Rep, width, height, formatName, workItem.ExactHash, pHash));
-
-                    if (workItem.Duplicates is not null)
-                    {
-                        foreach (CandidateFile dup in workItem.Duplicates)
-                        {
-                            scannedRecords.Add(CreateRecord(dup, width, height, formatName, workItem.ExactHash, pHash));
-                        }
-                    }
+                    AddRecords(workItem, width, height, formatName, pHash);
                 }
                 else
                 {
@@ -289,6 +323,7 @@ public sealed class DuplicateScannerService
                     Interlocked.Add(ref failed, failDelta);
                 }
 
+                long doneWork = Interlocked.Add(ref processedWork, EstimateDecodeWork(workItem.Rep.SizeBytes));
                 int current = Interlocked.Increment(ref decodedCount);
                 ReportProgressThrottled(
                     progress,
@@ -296,21 +331,91 @@ public sealed class DuplicateScannerService
                     "正在并行解码图片与计算感知哈希…",
                     current,
                     totalToDecode,
-                    Volatile.Read(ref failed));
+                    Volatile.Read(ref failed),
+                    (double)doneWork / totalWork,
+                    cachedCount);
 
                 return ValueTask.CompletedTask;
             }).ConfigureAwait(false);
 
         // 第三阶段：按推荐保留优先级排序 + SIMD (AVX2 VPXOR + POPCNT) 锚点聚类分组
-        progress?.Report(new ScanProgressReport("正在执行 SIMD 特征比对与重复分组…", totalToDecode, totalToDecode, failed));
+        progress?.Report(new ScanProgressReport("正在执行 SIMD 特征比对与重复分组…", totalToDecode, totalToDecode, failed, 1.0, cachedCount));
 
         List<DuplicateGroupResult> groups = await Task.Run(
             () => ClusterPerceptualMatches(scannedRecords.ToList(), options, cancellationToken),
             cancellationToken).ConfigureAwait(false);
 
         stopwatch.Stop();
-        return new ScanSummaryResult(groups, candidates.Count, exactSkippedDecodes, failed, stopwatch.Elapsed);
+        return new ScanSummaryResult(groups, candidates.Count, exactSkippedDecodes, cachedCount, failed, stopwatch.Elapsed);
+
+        bool HasPerceptualHash(CandidateFile file)
+            => cached.TryGetValue(file.FullPath, out CachedImage entry) && entry.PerceptualHash is not null;
+
+        void AddRecords(
+            (CandidateFile Rep, List<CandidateFile>? Duplicates, ulong ExactHash) workItem,
+            int width,
+            int height,
+            string formatName,
+            ulong hash)
+        {
+            AddRecord(workItem.Rep);
+            foreach (CandidateFile dup in workItem.Duplicates ?? [])
+            {
+                AddRecord(dup);
+            }
+
+            void AddRecord(CandidateFile file)
+            {
+                scannedRecords.Add(CreateRecord(file, width, height, formatName, workItem.ExactHash, hash));
+                if (cache is not null && !HasPerceptualHash(file))
+                {
+                    cache.StorePerceptual(file.FullPath, file.SizeBytes, file.LastWriteUtc, width, height, formatName, hash);
+                }
+            }
+        }
     }
+
+    private static async Task<Dictionary<string, CachedImage>> LoadCachedAsync(
+        HashCacheSession? cache,
+        List<CandidateFile> files,
+        CancellationToken cancellationToken)
+    {
+        if (cache is null)
+        {
+            return [];
+        }
+
+        return await Task.Run(
+            () => cache.Load(files.Select(f => (f.FullPath, f.SizeBytes, f.LastWriteUtc)), cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// 将已缓存的字节指纹直接加入结果，返回仍需读取文件计算的部分。
+    /// </summary>
+    private static List<CandidateFile> TakeCachedExactHashes(
+        List<CandidateFile> files,
+        Dictionary<string, CachedImage> cached,
+        ConcurrentBag<(CandidateFile, ulong)> hashed)
+    {
+        var remaining = new List<CandidateFile>(files.Count);
+        foreach (CandidateFile file in files)
+        {
+            if (cached.TryGetValue(file.FullPath, out CachedImage entry) && entry.ExactHash is { } hash)
+            {
+                hashed.Add((file, hash));
+            }
+            else
+            {
+                remaining.Add(file);
+            }
+        }
+
+        return remaining;
+    }
+
+    // 进度按预估工作量而非张数推进，避免大图集中在后半段时进度条越走越慢
+    private static long EstimateDecodeWork(long sizeBytes) => sizeBytes + DecodeOverheadBytes;
 
     private static List<DuplicateGroupResult> ClusterPerceptualMatches(
         List<ScannedImageRecord> records,
@@ -541,7 +646,9 @@ public sealed class DuplicateScannerService
         string stage,
         int current,
         int total,
-        int failed)
+        int failed,
+        double fraction,
+        int cachedFiles)
     {
         if (progress is null)
         {
@@ -556,7 +663,7 @@ public sealed class DuplicateScannerService
         {
             if (Interlocked.CompareExchange(ref lastReportTicks, now, prev) == prev || current == total)
             {
-                progress.Report(new ScanProgressReport(stage, current, total, failed));
+                progress.Report(new ScanProgressReport(stage, current, total, failed, fraction, cachedFiles));
             }
         }
     }

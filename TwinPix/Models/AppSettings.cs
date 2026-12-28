@@ -31,4 +31,6 @@ public sealed class ScanSettings
     public bool IncludeSubdirectories { get; set; } = true;
 
     public bool AspectRatioGuard { get; set; } = true;
+
+    public bool CacheHashes { get; set; } = true;
 }

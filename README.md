@@ -31,7 +31,7 @@ Get the latest release for **Windows 10 / 11 (x64)** from the [**Releases page**
 2. **Scan**: Click the Play button in the top-right corner. To adjust sensitivity, matching mode, or keep rules, click the summary pill next to it to expand settings.
 3. **Review & Clean**: Verify the recommended keeps (click any card to toggle), then clean/ignore individual groups or move all unselected duplicates to the Recycle Bin in one click.
 
-> **Tip**: Your theme, scan preferences, and update settings are saved automatically to `%LocalAppData%\TwinPix\settings.toml`.
+> **Tip**: Your theme, scan preferences, and update settings are saved automatically to `%LocalAppData%\TwinPix\settings.toml`. With hash caching enabled, unchanged images are skipped on later scans; you can clear the cache from the scan settings at any time.
 
 ---
 

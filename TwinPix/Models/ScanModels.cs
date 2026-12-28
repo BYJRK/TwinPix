@@ -9,6 +9,7 @@ public sealed record ScanOptions(
     bool IncludeSubdirectories,
     bool AspectRatioGuard,
     KeepSelectionStrategy KeepStrategy,
+    bool UseHashCache,
     int MaxDegreeOfParallelism = 0,
     double MaxAspectRatioRelativeDiff = 0.08);
 
@@ -44,11 +45,14 @@ public sealed record ScanProgressReport(
     string StageText,
     int ProcessedFiles,
     int TotalFiles,
-    int SkippedOrFailedFiles);
+    int SkippedOrFailedFiles,
+    double Fraction = 0.0,
+    int CachedFiles = 0);
 
 public sealed record ScanSummaryResult(
     IReadOnlyList<DuplicateGroupResult> Groups,
     int TotalScannedImages,
     int ExactSkippedDecodes,
+    int CachedFiles,
     int FailedFiles,
     TimeSpan Elapsed);

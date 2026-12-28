@@ -22,7 +22,8 @@ public sealed partial class MainViewModel : ObservableObject
     private const string DefaultEmptyStateSubtitle = "也可以直接把文件或文件夹拖进窗口";
     private const int SettingsSaveDelayMs = 400;
 
-    private readonly DuplicateScannerService _scanner = new();
+    private readonly HashCacheService _hashCache = new();
+    private readonly DuplicateScannerService _scanner;
     private readonly UpdateService _updateService = new();
     private readonly HashSet<string> _sourcePathSet;
     private int _folderSourceCount;
@@ -43,6 +44,7 @@ public sealed partial class MainViewModel : ObservableObject
             ? StringComparer.OrdinalIgnoreCase
             : StringComparer.Ordinal;
 
+        _scanner = new DuplicateScannerService(_hashCache);
         _sourcePathSet = new HashSet<string>(pathComparer);
         Sources = new ObservableCollection<ScanSourceItemViewModel>();
         InlineSources = new ObservableCollection<ScanSourceItemViewModel>();
@@ -52,6 +54,7 @@ public sealed partial class MainViewModel : ObservableObject
         ApplySettings(SettingsService.Load());
         _isApplyingSettings = false;
 
+        _ = RefreshHashCacheStatsAsync();
         InitializeUpdateState();
         UpdateTotals();
     }
@@ -73,6 +76,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         IncludeSubdirectories = settings.Scan.IncludeSubdirectories;
         AspectRatioGuard = settings.Scan.AspectRatioGuard;
+        IsHashCacheEnabled = settings.Scan.CacheHashes;
 
         ThemeMode = Enum.TryParse(settings.Appearance.Theme, ignoreCase: true, out AppThemeMode theme) && Enum.IsDefined(theme)
             ? theme
@@ -94,7 +98,8 @@ public sealed partial class MainViewModel : ObservableObject
             SimilarityThreshold = SimilarityThresholdPercent,
             KeepStrategy = SelectedKeepStrategy.Strategy.ToString(),
             IncludeSubdirectories = IncludeSubdirectories,
-            AspectRatioGuard = AspectRatioGuard
+            AspectRatioGuard = AspectRatioGuard,
+            CacheHashes = IsHashCacheEnabled
         },
         Update = new UpdateSettings
         {
@@ -151,6 +156,8 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnIncludeSubdirectoriesChanged(bool value) => ScheduleSettingsSave();
 
     partial void OnAspectRatioGuardChanged(bool value) => ScheduleSettingsSave();
+
+    partial void OnIsHashCacheEnabledChanged(bool value) => ScheduleSettingsSave();
 
     partial void OnThemeModeChanged(AppThemeMode value) => ScheduleSettingsSave();
 
@@ -232,6 +239,17 @@ public sealed partial class MainViewModel : ObservableObject
     public partial bool AspectRatioGuard { get; set; } = true;
 
     [ObservableProperty]
+    public partial bool IsHashCacheEnabled { get; set; } = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HashCacheSummaryText))]
+    [NotifyCanExecuteChangedFor(nameof(ClearHashCacheCommand))]
+    public partial HashCacheStats HashCacheStats { get; set; }
+
+    public string HashCacheSummaryText
+        => $"{HashCacheStats.ImageCount:N0} 张 · {ImageFormatCatalog.FormatFileSize(HashCacheStats.SizeBytes)}";
+
+    [ObservableProperty]
     public partial KeepStrategyOption SelectedKeepStrategy { get; set; }
 
     [ObservableProperty]
@@ -239,6 +257,7 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsThresholdEnabled))]
     [NotifyPropertyChangedFor(nameof(ShowEmptyState))]
     [NotifyCanExecuteChangedFor(nameof(RunScanCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearHashCacheCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelScanCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearSourcesCommand))]
     [NotifyCanExecuteChangedFor(nameof(ResetWorkspaceCommand))]
@@ -251,6 +270,7 @@ public sealed partial class MainViewModel : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsIdle))]
     [NotifyCanExecuteChangedFor(nameof(RunScanCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearHashCacheCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearSourcesCommand))]
     [NotifyCanExecuteChangedFor(nameof(ResetWorkspaceCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestRecycleCommand))]
@@ -647,7 +667,8 @@ public sealed partial class MainViewModel : ObservableObject
             SimilarityThresholdPercent: SimilarityThresholdPercent,
             IncludeSubdirectories: IncludeSubdirectories,
             AspectRatioGuard: AspectRatioGuard,
-            KeepStrategy: SelectedKeepStrategy.Strategy);
+            KeepStrategy: SelectedKeepStrategy.Strategy,
+            UseHashCache: IsHashCacheEnabled);
 
         List<string> inputPaths = Sources.Select(s => s.FullPath).ToList();
 
@@ -666,9 +687,10 @@ public sealed partial class MainViewModel : ObservableObject
             else
             {
                 IsProgressIndeterminate = false;
-                ScanProgressPercent = Math.Clamp(report.ProcessedFiles * 100.0 / report.TotalFiles, 0.0, 100.0);
+                ScanProgressPercent = Math.Clamp(report.Fraction * 100.0, 0.0, 100.0);
                 string failSuffix = report.SkippedOrFailedFiles > 0 ? $" · 跳过异常 {report.SkippedOrFailedFiles}" : string.Empty;
-                StatusMessage = $"{report.StageText} ({report.ProcessedFiles:N0} / {report.TotalFiles:N0}{failSuffix})";
+                string cacheSuffix = report.CachedFiles > 0 ? $" · 缓存命中 {report.CachedFiles:N0}" : string.Empty;
+                StatusMessage = $"{report.StageText} ({report.ProcessedFiles:N0} / {report.TotalFiles:N0}{cacheSuffix}{failSuffix})";
             }
         });
 
@@ -691,10 +713,13 @@ public sealed partial class MainViewModel : ObservableObject
             string skipNote = summary.ExactSkippedDecodes > 0
                 ? $"（字节预折叠省去 {summary.ExactSkippedDecodes:N0} 次重复解码）"
                 : string.Empty;
+            string cacheNote = summary.CachedFiles > 0
+                ? $"（缓存命中 {summary.CachedFiles:N0} 张）"
+                : string.Empty;
 
             if (DuplicateGroups.Count > 0)
             {
-                StatusMessage = $"检查完成：共扫描 {summary.TotalScannedImages:N0} 张图片{skipNote}，耗时 {summary.Elapsed.TotalSeconds:F2} 秒，发现 {DuplicateGroups.Count:N0} 组重复/相似图片";
+                StatusMessage = $"检查完成：共扫描 {summary.TotalScannedImages:N0} 张图片{skipNote}{cacheNote}，耗时 {summary.Elapsed.TotalSeconds:F2} 秒，发现 {DuplicateGroups.Count:N0} 组重复/相似图片";
             }
             else
             {
@@ -704,7 +729,7 @@ public sealed partial class MainViewModel : ObservableObject
                 EmptyStateSubtitle = summary.TotalScannedImages < 2
                     ? "请添加包含更多受支持格式图片的文件夹或多张图片后再试"
                     : $"已完成对 {summary.TotalScannedImages:N0} 张图片的检查（耗时 {summary.Elapsed.TotalSeconds:F2} 秒）。如需查找更宽泛的相似图，可适当调低相似度阈值。";
-                StatusMessage = $"检查完成：共扫描 {summary.TotalScannedImages:N0} 张图片，耗时 {summary.Elapsed.TotalSeconds:F2} 秒，未发现重复项";
+                StatusMessage = $"检查完成：共扫描 {summary.TotalScannedImages:N0} 张图片{cacheNote}，耗时 {summary.Elapsed.TotalSeconds:F2} 秒，未发现重复项";
             }
         }
         catch (OperationCanceledException)
@@ -722,7 +747,23 @@ public sealed partial class MainViewModel : ObservableObject
             IsScanning = false;
             IsProgressIndeterminate = false;
             ScanProgressPercent = 100;
+            _ = RefreshHashCacheStatsAsync();
         }
+    }
+
+    private async Task RefreshHashCacheStatsAsync()
+    {
+        HashCacheStats = await Task.Run(_hashCache.GetStats);
+    }
+
+    private bool CanClearHashCache() => IsIdle && HashCacheStats.SizeBytes > 0;
+
+    [RelayCommand(CanExecute = nameof(CanClearHashCache))]
+    private async Task ClearHashCacheAsync()
+    {
+        bool cleared = await Task.Run(_hashCache.Clear);
+        StatusMessage = cleared ? "已清除哈希缓存" : "清除哈希缓存失败：缓存文件正被占用";
+        await RefreshHashCacheStatsAsync();
     }
 
     private bool CanCancelScan() => IsScanning;
