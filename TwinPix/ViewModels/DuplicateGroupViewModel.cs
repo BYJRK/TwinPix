@@ -105,6 +105,17 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
         }
     }
 
+    public void KeepOnly(DuplicateItemViewModel target)
+    {
+        foreach (DuplicateItemViewModel item in Items)
+        {
+            item.SetKeepSilently(ReferenceEquals(item, target), item.IsRecommended);
+        }
+
+        RaiseLocalStatsChanged();
+        _onGroupStatsChanged();
+    }
+
     public void NotifyItemsMutated()
     {
         RaiseLocalStatsChanged();

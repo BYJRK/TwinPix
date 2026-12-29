@@ -246,7 +246,7 @@
                                                         <ControlTemplate>
                                                             <ScrollViewer VerticalScrollBarVisibility="Auto"
                                                                           HorizontalScrollBarVisibility="Disabled">
-                                                                <ItemsPresenter />
+                                                                <ItemsPresenter ItemsPanel="{TemplateBinding ItemsPanel}" />
                                                             </ScrollViewer>
                                                         </ControlTemplate>
                                                     </ItemsControl.Template>
@@ -558,14 +558,15 @@
                     </Border>
 
                     <!-- 重复组列表（每行一组） -->
-                    <ItemsControl Grid.Row="0"
+                    <ItemsControl x:Name="ResultsList"
+                                  Grid.Row="0"
                                   ItemsSource="{Binding DuplicateGroups}"
                                   IsVisible="{Binding HasResults}">
                         <ItemsControl.Template>
                             <ControlTemplate>
                                 <ScrollViewer VerticalScrollBarVisibility="Auto"
                                               HorizontalScrollBarVisibility="Disabled">
-                                    <ItemsPresenter />
+                                    <ItemsPresenter ItemsPanel="{TemplateBinding ItemsPanel}" />
                                 </ScrollViewer>
                             </ControlTemplate>
                         </ItemsControl.Template>
@@ -611,7 +612,8 @@
                                         </Grid>
 
                                         <ScrollViewer HorizontalScrollBarVisibility="Auto"
-                                                      VerticalScrollBarVisibility="Disabled">
+                                                      VerticalScrollBarVisibility="Disabled"
+                                                      DataContextChanged="OnGroupScrollViewerDataContextChanged">
                                             <ItemsControl ItemsSource="{Binding Items}">
                                                 <ItemsControl.ItemsPanel>
                                                     <ItemsPanelTemplate>
@@ -621,13 +623,15 @@
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="vm:DuplicateItemViewModel">
                                                         <!-- 单击卡片任意位置切换保留状态；悬停时缩略图上出现对比按钮 -->
-                                                        <Border Width="228"
+                                                        <Border Width="{Binding $parent[Window].((vm:MainViewModel)DataContext).CardWidth}"
                                                                 Padding="8,6"
                                                                 Classes="dup-card"
                                                                 Classes.keep="{Binding IsKeep}"
                                                                 Classes.recycle="{Binding IsMarkedForRecycle}"
                                                                 Cursor="Hand"
-                                                                AttachedToVisualTree="OnDuplicateCardAttached"
+                                                                AttachedToVisualTree="OnThumbnailHostAttached"
+                                                                DetachedFromVisualTree="OnThumbnailHostDetached"
+                                                                DataContextChanged="OnThumbnailHostDataContextChanged"
                                                                 Tapped="OnDuplicateCardTapped">
                                                             <StackPanel Spacing="4">
                                                                 <Grid ColumnDefinitions="*,Auto">
@@ -650,10 +654,9 @@
                                                                     </Border>
                                                                 </Grid>
 
-                                                                <Grid Width="210" Height="120">
+                                                                <Grid Width="{Binding $parent[Window].((vm:MainViewModel)DataContext).ThumbnailWidth}"
+                                                                      Height="{Binding $parent[Window].((vm:MainViewModel)DataContext).ThumbnailHeight}">
                                                                     <Border Classes="thumb"
-                                                                            Width="210"
-                                                                            Height="120"
                                                                             CornerRadius="5"
                                                                             ClipToBounds="True"
                                                                             Background="{DynamicResource SolidBackgroundFillColorSecondaryBrush}">
@@ -696,14 +699,22 @@
                                                                     </Border>
 
                                                                     <!-- 放在缩略图层之外，避免随“待删”状态一起淡化 -->
-                                                                    <Button Classes="thumb-zoom"
-                                                                            HorizontalAlignment="Right"
-                                                                            VerticalAlignment="Top"
-                                                                            Margin="4"
-                                                                            Command="{Binding InspectPreviewCommand}"
-                                                                            ToolTip.Tip="对比">
-                                                                        <PathIcon Data="{StaticResource IconZoom}" Width="13" Height="13" />
-                                                                    </Button>
+                                                                    <StackPanel Orientation="Horizontal"
+                                                                                Spacing="4"
+                                                                                HorizontalAlignment="Right"
+                                                                                VerticalAlignment="Top"
+                                                                                Margin="4">
+                                                                        <Button Classes="thumb-zoom"
+                                                                                Command="{Binding KeepOnlyCommand}"
+                                                                                ToolTip.Tip="只保留这张">
+                                                                            <PathIcon Data="{StaticResource IconKeepOnly}" Width="13" Height="13" />
+                                                                        </Button>
+                                                                        <Button Classes="thumb-zoom"
+                                                                                Command="{Binding InspectPreviewCommand}"
+                                                                                ToolTip.Tip="对比">
+                                                                            <PathIcon Data="{StaticResource IconZoom}" Width="13" Height="13" />
+                                                                        </Button>
+                                                                    </StackPanel>
                                                                 </Grid>
 
                                                                 <TextBlock Classes="card-text"
@@ -716,6 +727,7 @@
                                                                     <TextBlock Grid.Column="0"
                                                                                Classes="card-text"
                                                                                Text="{Binding CompactSpecText}"
+                                                                               IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).ShowCardSpec}"
                                                                                FontWeight="SemiBold"
                                                                                FontSize="11"
                                                                                Foreground="{DynamicResource TextFillColorSecondaryBrush}"
@@ -808,7 +820,7 @@
                         BorderThickness="1"
                         CornerRadius="8"
                         Padding="12,5">
-                    <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="12" MinHeight="32">
+                    <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="12" MinHeight="32">
                         <TextBlock Grid.Column="0"
                                    Text="{Binding StatusMessage}"
                                    FontSize="12"
@@ -829,6 +841,36 @@
                                     VerticalAlignment="Center"
                                     IsVisible="{Binding HasResults}">
                             <Button Classes="icon-btn"
+                                    Command="{Binding StepThumbnailZoomCommand}"
+                                    CommandParameter="-1"
+                                    ToolTip.Tip="缩小 (Ctrl+滚轮)">
+                                <PathIcon Data="{StaticResource IconZoomOut}" Width="14" Height="14" />
+                            </Button>
+                            <ComboBox Width="84"
+                                      Height="32"
+                                      ItemsSource="{Binding ThumbnailZoomLevels}"
+                                      SelectedItem="{Binding ThumbnailZoom}"
+                                      VerticalAlignment="Center">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="x:Int32">
+                                        <TextBlock Text="{Binding StringFormat='{}{0}%'}" FontSize="12" />
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <Button Classes="icon-btn"
+                                    Command="{Binding StepThumbnailZoomCommand}"
+                                    CommandParameter="1"
+                                    ToolTip.Tip="放大 (Ctrl+滚轮)">
+                                <PathIcon Data="{StaticResource IconZoomIn}" Width="14" Height="14" />
+                            </Button>
+                        </StackPanel>
+
+                        <StackPanel Grid.Column="3"
+                                    Orientation="Horizontal"
+                                    Spacing="4"
+                                    VerticalAlignment="Center"
+                                    IsVisible="{Binding HasResults}">
+                            <Button Classes="icon-btn"
                                     Command="{Binding ReapplyRecommendationCommand}"
                                     ToolTip.Tip="按推荐重新勾选">
                                 <PathIcon Data="{StaticResource IconSparkle}" Width="14" Height="14" />
@@ -840,7 +882,7 @@
                             </Button>
                         </StackPanel>
 
-                        <Button Grid.Column="3"
+                        <Button Grid.Column="4"
                                 Classes="danger"
                                 Command="{Binding RequestRecycleCommand}"
                                 IsVisible="{Binding HasResults}"
@@ -860,13 +902,35 @@
             <Border Background="{DynamicResource SolidBackgroundFillColorBaseBrush}"
                     IsVisible="{Binding IsPreviewOpen}"
                     Padding="14,12">
-                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+                <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="10">
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto,*" ColumnSpacing="10">
-                        <TextBlock Text="加载中…"
-                                   FontSize="12"
-                                   Foreground="{DynamicResource TextFillColorTertiaryBrush}"
-                                   IsVisible="{Binding IsPreviewLoading}"
-                                   VerticalAlignment="Center" />
+                        <StackPanel Orientation="Horizontal" Spacing="5">
+                            <Button Classes="icon-btn"
+                                    Command="{Binding ShiftPreviewGroupCommand}"
+                                    CommandParameter="-1"
+                                    ToolTip.Tip="上一组 (↑)">
+                                <PathIcon Data="{StaticResource IconChevronDown}"
+                                          Width="13"
+                                          Height="13"
+                                          RenderTransform="rotate(180deg)" />
+                            </Button>
+                            <Button Classes="icon-btn"
+                                    Command="{Binding ShiftPreviewGroupCommand}"
+                                    CommandParameter="1"
+                                    ToolTip.Tip="下一组 (↓)">
+                                <PathIcon Data="{StaticResource IconChevronDown}" Width="13" Height="13" />
+                            </Button>
+                            <TextBlock Text="{Binding PreviewGroupPositionText}"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       VerticalAlignment="Center"
+                                       Margin="5,0" />
+                            <TextBlock Text="加载中…"
+                                       FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                       IsVisible="{Binding IsPreviewLoading}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
                         <TextBlock Grid.Column="1"
                                    Text="{Binding PreviewSimilarityText}"
                                    FontWeight="SemiBold"
@@ -960,7 +1024,7 @@
                                 BorderThickness="1"
                                 CornerRadius="7"
                                 Padding="10,7">
-                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
                                 <CheckBox Grid.Column="0"
                                           IsChecked="{Binding PreviewLeftItem.IsKeep}"
                                           Content="保留"
@@ -984,6 +1048,18 @@
                                            FontSize="12"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                            VerticalAlignment="Center" />
+                                <Button Grid.Column="3"
+                                        Command="{Binding PreviewLeftItem.KeepOnlyCommand}"
+                                        Height="30"
+                                        Padding="9,0"
+                                        VerticalAlignment="Center"
+                                        VerticalContentAlignment="Center"
+                                        ToolTip.Tip="只保留这张 (1)">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <PathIcon Data="{StaticResource IconKeepOnly}" Width="13" Height="13" />
+                                        <TextBlock Text="只保留" FontSize="12" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                             </Grid>
                         </Border>
 
@@ -994,7 +1070,7 @@
                                 CornerRadius="7"
                                 Padding="10,7"
                                 IsVisible="{Binding PreviewRightItem, Converter={x:Static ObjectConverters.IsNotNull}}">
-                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
                                 <CheckBox Grid.Column="0"
                                           IsChecked="{Binding PreviewRightItem.IsKeep}"
                                           Content="保留"
@@ -1018,9 +1094,78 @@
                                            FontSize="12"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                            VerticalAlignment="Center" />
+                                <Button Grid.Column="3"
+                                        Command="{Binding PreviewRightItem.KeepOnlyCommand}"
+                                        Height="30"
+                                        Padding="9,0"
+                                        VerticalAlignment="Center"
+                                        VerticalContentAlignment="Center"
+                                        ToolTip.Tip="只保留这张 (2)">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <PathIcon Data="{StaticResource IconKeepOnly}" Width="13" Height="13" />
+                                        <TextBlock Text="只保留" FontSize="12" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
                             </Grid>
                         </Border>
                     </Grid>
+
+                    <!-- 同组全部图片：单击与左图对比 -->
+                    <ItemsControl x:Name="Filmstrip"
+                                  Grid.Row="3"
+                                  HorizontalAlignment="Center"
+                                  ItemsSource="{Binding PreviewLeftItem.ParentGroup.Items}"
+                                  IsVisible="{Binding CanShiftPreview}">
+                        <ItemsControl.Template>
+                            <ControlTemplate>
+                                <ScrollViewer HorizontalScrollBarVisibility="Auto"
+                                              VerticalScrollBarVisibility="Disabled">
+                                    <ItemsPresenter ItemsPanel="{TemplateBinding ItemsPanel}" />
+                                </ScrollViewer>
+                            </ControlTemplate>
+                        </ItemsControl.Template>
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <VirtualizingStackPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:DuplicateItemViewModel">
+                                <Border Classes="film-item"
+                                        Classes.left="{Binding IsPreviewLeft}"
+                                        Classes.right="{Binding IsPreviewRight}"
+                                        Classes.recycle="{Binding IsMarkedForRecycle}"
+                                        Width="104"
+                                        Height="72"
+                                        Margin="3,0"
+                                        Cursor="Hand"
+                                        ToolTip.Tip="{Binding FileName}"
+                                        AttachedToVisualTree="OnThumbnailHostAttached"
+                                        DetachedFromVisualTree="OnThumbnailHostDetached"
+                                        DataContextChanged="OnThumbnailHostDataContextChanged"
+                                        Tapped="OnFilmstripItemTapped">
+                                    <Panel>
+                                        <Border CornerRadius="4" ClipToBounds="True">
+                                            <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
+                                        </Border>
+                                        <Border HorizontalAlignment="Right"
+                                                VerticalAlignment="Bottom"
+                                                Margin="4"
+                                                Width="18"
+                                                Height="18"
+                                                CornerRadius="9"
+                                                Background="{DynamicResource SystemFillColorSuccessBrush}"
+                                                IsVisible="{Binding IsKeep}">
+                                            <PathIcon Data="{StaticResource IconCheckmark}"
+                                                      Width="10"
+                                                      Height="10"
+                                                      Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                                        </Border>
+                                    </Panel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
                 </Grid>
             </Border>
 

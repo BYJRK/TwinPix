@@ -2,7 +2,6 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia.Media.Imaging;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using TwinPix.Models;
@@ -14,7 +13,9 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
 {
     private readonly Action<DuplicateItemViewModel> _onKeepChanged;
     private readonly Action<DuplicateItemViewModel> _onInspectRequested;
-    private int _thumbnailLoadRequested;
+    private int _thumbnailUsers;
+    private uint _requestedThumbnailSize;
+    private CancellationTokenSource? _thumbnailCts;
     private bool _suppressKeepNotification;
 
     public DuplicateItemViewModel(
@@ -61,6 +62,13 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool IsThumbnailLoading { get; set; }
+
+    // 在全屏对比中的当前位置，用于缩略图条高亮
+    [ObservableProperty]
+    public partial bool IsPreviewLeft { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsPreviewRight { get; set; }
 
     public bool HasThumbnail => Thumbnail is not null;
 
@@ -112,42 +120,84 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
         }
     }
 
-    public async Task EnsureThumbnailLoadedAsync(ThumbnailLoaderService loader, CancellationToken cancellationToken = default)
+    /// <summary>
+    /// 有控件开始显示缩略图时调用，须与 <see cref="ReleaseThumbnail"/> 成对出现。
+    /// </summary>
+    public void AcquireThumbnail(ThumbnailLoaderService loader)
     {
-        if (Thumbnail is not null)
+        _thumbnailUsers++;
+        RefreshThumbnail(loader);
+    }
+
+    /// <summary>
+    /// 不再有控件显示时释放位图，由加载服务的有界缓存决定是否保留，避免浏览大量结果后内存持续增长。
+    /// </summary>
+    public void ReleaseThumbnail()
+    {
+        if (--_thumbnailUsers > 0)
         {
             return;
         }
 
-        if (loader.TryGetCachedThumbnail(Record.FilePath, out WriteableBitmap? cached) && cached is not null)
+        _thumbnailCts?.Cancel();
+        _thumbnailCts = null;
+        _requestedThumbnailSize = 0;
+        Thumbnail = null;
+        IsThumbnailLoading = false;
+    }
+
+    /// <summary>
+    /// 正在显示且清晰度不足时重新加载，加载期间继续显示原有位图。
+    /// </summary>
+    public void RefreshThumbnail(ThumbnailLoaderService loader)
+    {
+        if (_thumbnailUsers > 0 && _requestedThumbnailSize < loader.ThumbnailDecodeSize)
+        {
+            _ = LoadThumbnailAsync(loader, loader.ThumbnailDecodeSize);
+        }
+    }
+
+    private async Task LoadThumbnailAsync(ThumbnailLoaderService loader, uint size)
+    {
+        _thumbnailCts?.Cancel();
+        _thumbnailCts = null;
+        _requestedThumbnailSize = size;
+
+        if (loader.GetCachedThumbnail(FilePath, size) is { } cached)
         {
             Thumbnail = cached;
+            IsThumbnailLoading = false;
             return;
         }
 
-        if (Interlocked.Exchange(ref _thumbnailLoadRequested, 1) == 1)
-        {
-            return;
-        }
+        var cts = new CancellationTokenSource();
+        _thumbnailCts = cts;
+        IsThumbnailLoading = Thumbnail is null;
 
-        IsThumbnailLoading = true;
         try
         {
-            WriteableBitmap? bmp = await loader.LoadThumbnailAsync(Record.FilePath, cancellationToken);
-            if (bmp is not null)
+            WriteableBitmap? bitmap = await loader.LoadThumbnailAsync(FilePath, size, cts.Token);
+            if (bitmap is not null && !cts.IsCancellationRequested)
             {
-                await Dispatcher.UIThread.InvokeAsync(() => Thumbnail = bmp);
+                Thumbnail = bitmap;
             }
         }
-        catch
+        catch (OperationCanceledException)
         {
-            Interlocked.Exchange(ref _thumbnailLoadRequested, 0);
+            // 已滚动离开或改用更高清晰度
         }
         finally
         {
-            await Dispatcher.UIThread.InvokeAsync(() => IsThumbnailLoading = false);
+            if (ReferenceEquals(_thumbnailCts, cts))
+            {
+                _thumbnailCts = null;
+                IsThumbnailLoading = false;
+            }
         }
     }
+
+    [RelayCommand]
+    private void KeepOnly() => ParentGroup.KeepOnly(this);
 
     [RelayCommand]
     private void InspectPreview() => _onInspectRequested(this);

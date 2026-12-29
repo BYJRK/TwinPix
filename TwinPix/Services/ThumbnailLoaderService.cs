@@ -7,130 +7,183 @@ using Avalonia.Media.Imaging;
 namespace TwinPix.Services;
 
 /// <summary>
-/// 面向虚拟化列表的异步限流缩略图解码与有界内存 LRU 缓存（纯内存按需使用，防止海量图片撑满内存）。
+/// 面向虚拟化列表的异步限流缩略图解码，以及缩略图与全屏预览图的有界内存缓存。
 /// </summary>
 public sealed class ThumbnailLoaderService
 {
-    private const int MaxThumbEntries = 480;
-    private const uint DefaultThumbnailMaxSize = 180;
+    private const long MaxThumbnailBytes = 192L * 1024 * 1024;
+
+    // 全屏预览图每张约 20 MB，仅保留最近几张，使同组图片来回切换时无需重新解码
+    private const long MaxPreviewBytes = 128L * 1024 * 1024;
+
+    private static readonly uint[] DecodeSizes = [256, 512, 1024];
 
     private readonly SemaphoreSlim _decodeGate = new(
         Math.Clamp(Environment.ProcessorCount / 2, 2, 6),
         Math.Clamp(Environment.ProcessorCount / 2, 2, 6));
 
-    private readonly Lock _cacheLock = new();
-    private readonly Dictionary<string, LinkedListNode<(string Path, WriteableBitmap Bitmap)>> _map;
-    private readonly LinkedList<(string Path, WriteableBitmap Bitmap)> _lruList = new();
+    private readonly SemaphoreSlim _previewGate = new(2, 2);
+    private readonly BitmapCache _thumbnails = new(MaxThumbnailBytes);
+    private readonly BitmapCache _previews = new(MaxPreviewBytes);
 
-    public ThumbnailLoaderService()
-    {
-        StringComparer comparer = OperatingSystem.IsWindows()
-            ? StringComparer.OrdinalIgnoreCase
-            : StringComparer.Ordinal;
-        _map = new Dictionary<string, LinkedListNode<(string Path, WriteableBitmap Bitmap)>>(MaxThumbEntries, comparer);
-    }
+    /// <summary>
+    /// 当前缩略图解码的最大边长（物理像素）。
+    /// </summary>
+    public uint ThumbnailDecodeSize { get; private set; } = DecodeSizes[0];
 
-    public bool TryGetCachedThumbnail(string filePath, out WriteableBitmap? bitmap)
+    /// <summary>
+    /// 按显示尺寸选择解码档位，返回档位是否变化。分档可避免缩放过程中反复解码。
+    /// </summary>
+    public bool SetThumbnailDisplaySize(double physicalPixels)
     {
-        lock (_cacheLock)
+        uint size = DecodeSizes[^1];
+        foreach (uint candidate in DecodeSizes)
         {
-            if (_map.TryGetValue(filePath, out var node))
+            if (candidate >= physicalPixels)
             {
-                _lruList.Remove(node);
-                _lruList.AddFirst(node);
-                bitmap = node.Value.Bitmap;
-                return true;
+                size = candidate;
+                break;
             }
         }
 
-        bitmap = null;
-        return false;
+        bool changed = size != ThumbnailDecodeSize;
+        ThumbnailDecodeSize = size;
+        return changed;
     }
 
-    public async Task<WriteableBitmap?> LoadThumbnailAsync(string filePath, CancellationToken cancellationToken = default)
+    public WriteableBitmap? GetCachedThumbnail(string filePath, uint size) => _thumbnails.Get(filePath, size);
+
+    public WriteableBitmap? GetCachedPreview(string filePath, uint size) => _previews.Get(filePath, size);
+
+    public Task<WriteableBitmap?> LoadThumbnailAsync(string filePath, uint size, CancellationToken cancellationToken = default)
+        => LoadAsync(_thumbnails, _decodeGate, filePath, size, cancellationToken);
+
+    public Task<WriteableBitmap?> LoadPreviewAsync(string filePath, uint size, CancellationToken cancellationToken = default)
+        => LoadAsync(_previews, _previewGate, filePath, size, cancellationToken);
+
+    public void RemoveFromCache(IEnumerable<string> paths)
     {
-        if (TryGetCachedThumbnail(filePath, out WriteableBitmap? cached))
+        foreach (string path in paths)
+        {
+            _thumbnails.Remove(path);
+            _previews.Remove(path);
+        }
+    }
+
+    public void ClearPreviews() => _previews.Clear();
+
+    public void Clear()
+    {
+        _thumbnails.Clear();
+        _previews.Clear();
+    }
+
+    private static async Task<WriteableBitmap?> LoadAsync(
+        BitmapCache cache,
+        SemaphoreSlim gate,
+        string filePath,
+        uint size,
+        CancellationToken cancellationToken)
+    {
+        if (cache.Get(filePath, size) is { } cached)
         {
             return cached;
         }
 
-        await _decodeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            if (TryGetCachedThumbnail(filePath, out cached))
+            if (cache.Get(filePath, size) is { } loaded)
             {
-                return cached;
+                return loaded;
             }
 
             WriteableBitmap? decoded = await Task.Run(
-                () => MagickImageService.DecodeBitmap(filePath, DefaultThumbnailMaxSize),
+                () => MagickImageService.DecodeBitmap(filePath, size),
                 cancellationToken).ConfigureAwait(false);
 
             if (decoded is not null)
             {
-                StoreThumbnail(filePath, decoded);
+                cache.Store(filePath, size, decoded);
             }
 
             return decoded;
         }
         finally
         {
-            _decodeGate.Release();
+            gate.Release();
         }
     }
 
-    public Task<WriteableBitmap?> LoadLargePreviewAsync(
-        string filePath,
-        uint maxDimension = 1280,
-        CancellationToken cancellationToken = default)
+    /// <summary>
+    /// 按像素内存占用限制总量的线程安全 LRU 缓存。
+    /// </summary>
+    private sealed class BitmapCache(long maxBytes)
     {
-        return Task.Run(() => MagickImageService.DecodeBitmap(filePath, maxDimension), cancellationToken);
-    }
+        private readonly record struct Entry(string Path, uint Size, WriteableBitmap Bitmap, long Bytes);
 
-    public void RemoveFromCache(IEnumerable<string> paths)
-    {
-        lock (_cacheLock)
+        private readonly Lock _lock = new();
+        private readonly Dictionary<string, LinkedListNode<Entry>> _map = new(
+            OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        private readonly LinkedList<Entry> _lru = new();
+        private long _totalBytes;
+
+        public WriteableBitmap? Get(string path, uint minimumSize)
         {
-            foreach (string path in paths)
+            lock (_lock)
             {
-                if (_map.Remove(path, out var node))
+                if (!_map.TryGetValue(path, out LinkedListNode<Entry>? node) || node.Value.Size < minimumSize)
                 {
-                    _lruList.Remove(node);
+                    return null;
+                }
+
+                _lru.Remove(node);
+                _lru.AddFirst(node);
+                return node.Value.Bitmap;
+            }
+        }
+
+        public void Store(string path, uint size, WriteableBitmap bitmap)
+        {
+            long bytes = (long)bitmap.PixelSize.Width * bitmap.PixelSize.Height * 4;
+            lock (_lock)
+            {
+                RemoveCore(path);
+                _map[path] = _lru.AddFirst(new Entry(path, size, bitmap, bytes));
+                _totalBytes += bytes;
+
+                while (_totalBytes > maxBytes && _lru.Count > 1)
+                {
+                    RemoveCore(_lru.Last!.Value.Path);
                 }
             }
         }
-    }
 
-    public void Clear()
-    {
-        lock (_cacheLock)
+        public void Remove(string path)
         {
-            _map.Clear();
-            _lruList.Clear();
+            lock (_lock)
+            {
+                RemoveCore(path);
+            }
         }
-    }
 
-    private void StoreThumbnail(string filePath, WriteableBitmap bitmap)
-    {
-        lock (_cacheLock)
+        public void Clear()
         {
-            if (_map.TryGetValue(filePath, out var existing))
+            lock (_lock)
             {
-                _lruList.Remove(existing);
-                existing.Value = (filePath, bitmap);
-                _lruList.AddFirst(existing);
-                return;
+                _map.Clear();
+                _lru.Clear();
+                _totalBytes = 0;
             }
+        }
 
-            while (_map.Count >= MaxThumbEntries && _lruList.Last is { } oldest)
+        private void RemoveCore(string path)
+        {
+            if (_map.Remove(path, out LinkedListNode<Entry>? node))
             {
-                _lruList.RemoveLast();
-                _map.Remove(oldest.Value.Path);
+                _lru.Remove(node);
+                _totalBytes -= node.Value.Bytes;
             }
-
-            var node = new LinkedListNode<(string Path, WriteableBitmap Bitmap)>((filePath, bitmap));
-            _lruList.AddFirst(node);
-            _map[filePath] = node;
         }
     }
 }

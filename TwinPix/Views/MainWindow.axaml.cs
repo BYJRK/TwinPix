@@ -10,6 +10,7 @@ using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using TwinPix.Services;
 using TwinPix.ViewModels;
@@ -26,7 +27,12 @@ public partial class MainWindow : Window
         Patterns = ImageFormatCatalog.FilePickerPatterns.ToArray()
     };
 
+    private readonly Dictionary<Control, DuplicateItemViewModel> _thumbnailHosts = [];
+
     private MainViewModel? _observedViewModel;
+    private DuplicateGroupViewModel? _previewedGroup;
+    private DuplicateGroupViewModel? _scrollAnchorGroup;
+    private double _pendingZoomDelta;
     private bool _allowClose;
     private bool _isExitConfirmOpen;
 
@@ -44,6 +50,8 @@ public partial class MainWindow : Window
         AddHandler(DragDrop.DragLeaveEvent, OnWindowDragLeave);
         AddHandler(DragDrop.DropEvent, OnWindowDrop);
         AddHandler(KeyDownEvent, OnWindowPreviewKeyDown, RoutingStrategies.Tunnel);
+        ResultsList.AddHandler(PointerWheelChangedEvent, OnResultsPointerWheelChanged, RoutingStrategies.Tunnel);
+        ScalingChanged += (_, _) => _observedViewModel?.SetRenderScaling(RenderScaling);
 
         foreach (Border host in new[] { FullLeftHost, FullRightHost })
         {
@@ -69,6 +77,7 @@ public partial class MainWindow : Window
         if (_observedViewModel is not null)
         {
             _observedViewModel.PropertyChanged += OnViewModelPropertyChanged;
+            _observedViewModel.SetRenderScaling(RenderScaling);
         }
     }
 
@@ -122,10 +131,103 @@ public partial class MainWindow : Window
         switch (e.PropertyName)
         {
             case nameof(MainViewModel.IsPreviewOpen):
-            case nameof(MainViewModel.PreviewLeftItem):
-            case nameof(MainViewModel.PreviewRightItem):
                 ResetZoom();
+                if (_observedViewModel is { IsPreviewOpen: false } && _previewedGroup is { } group)
+                {
+                    // 全屏中可能已切换到其他组，返回列表时定位到最后查看的组
+                    ResultsList.ScrollIntoView(group);
+                    _previewedGroup = null;
+                }
+
                 break;
+
+            case nameof(MainViewModel.ThumbnailZoom):
+                KeepResultsScrollAnchor();
+                break;
+
+            // 同组内切换图片时保留缩放与位置，便于逐张比较同一处细节
+            case nameof(MainViewModel.PreviewLeftItem):
+                if (_observedViewModel?.PreviewLeftItem?.ParentGroup is { } current && !ReferenceEquals(current, _previewedGroup))
+                {
+                    _previewedGroup = current;
+                    ResetZoom();
+                }
+
+                break;
+
+            case nameof(MainViewModel.PreviewRightItem):
+                if (_observedViewModel?.PreviewRightItem is { } item)
+                {
+                    // 切换组时缩略图条的内容尚未更新，等布局完成后再定位
+                    Dispatcher.UIThread.Post(() => Filmstrip.ScrollIntoView(item), DispatcherPriority.Loaded);
+                }
+
+                break;
+        }
+    }
+
+    // 缩略图大小变化会改变每一行的高度，布局后将原先位于顶部的组重新对齐到顶部
+    private void KeepResultsScrollAnchor()
+    {
+        if (_scrollAnchorGroup is not null
+            || ResultsList.FindDescendantOfType<ScrollViewer>() is not { } viewer
+            || viewer.Offset.Y <= 0)
+        {
+            return;
+        }
+
+        _scrollAnchorGroup = ResultsList.GetRealizedContainers()
+            .Where(c => c.TranslatePoint(new Point(0, c.Bounds.Height), viewer) is { Y: > 0 })
+            .MinBy(c => c.TranslatePoint(default, viewer)?.Y)
+            ?.DataContext as DuplicateGroupViewModel;
+
+        if (_scrollAnchorGroup is null)
+        {
+            return;
+        }
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (_scrollAnchorGroup is { } group && ResultsList.Items.Contains(group))
+            {
+                ResultsList.UpdateLayout();
+                ResultsList.ScrollIntoView(group);
+                ResultsList.UpdateLayout();
+
+                if (ResultsList.ContainerFromItem(group)?.TranslatePoint(default, viewer) is { } position)
+                {
+                    viewer.Offset = viewer.Offset.WithY(viewer.Offset.Y + position.Y);
+                }
+            }
+
+            _scrollAnchorGroup = null;
+        }, DispatcherPriority.Loaded);
+    }
+
+    // 虚拟化列表复用行时，避免沿用上一组的横向滚动位置
+    private void OnGroupScrollViewerDataContextChanged(object? sender, EventArgs e)
+    {
+        if (sender is ScrollViewer viewer)
+        {
+            viewer.Offset = default;
+        }
+    }
+
+    private void OnResultsPointerWheelChanged(object? sender, PointerWheelEventArgs e)
+    {
+        if (e.KeyModifiers != KeyModifiers.Control)
+        {
+            return;
+        }
+
+        e.Handled = true;
+
+        // 触摸板会连续产生很小的滚动量，累积满一格才切换一档
+        _pendingZoomDelta += e.Delta.Y;
+        if (Math.Abs(_pendingZoomDelta) >= 1)
+        {
+            _observedViewModel?.StepThumbnailZoomCommand.Execute(_pendingZoomDelta > 0 ? "1" : "-1");
+            _pendingZoomDelta = 0;
         }
     }
 
@@ -156,10 +258,39 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (vm.IsPreviewOpen && e.Key is Key.Left or Key.Right && e.KeyModifiers == KeyModifiers.None)
+        if (vm.IsPreviewOpen && e.KeyModifiers == KeyModifiers.None)
         {
-            vm.ShiftPreviewComparisonCommand.Execute(e.Key == Key.Left ? "-1" : "1");
-            e.Handled = true;
+            e.Handled = HandlePreviewKey(vm, e.Key);
+        }
+    }
+
+    private static bool HandlePreviewKey(MainViewModel vm, Key key)
+    {
+        switch (key)
+        {
+            case Key.Left or Key.Right:
+                vm.ShiftPreviewComparisonCommand.Execute(key == Key.Left ? "-1" : "1");
+                return true;
+
+            case Key.Up or Key.Down:
+                string direction = key == Key.Up ? "-1" : "1";
+                if (vm.ShiftPreviewGroupCommand.CanExecute(direction))
+                {
+                    vm.ShiftPreviewGroupCommand.Execute(direction);
+                }
+
+                return true;
+
+            case Key.D1 or Key.NumPad1:
+                vm.PreviewLeftItem?.KeepOnlyCommand.Execute(null);
+                return true;
+
+            case Key.D2 or Key.NumPad2:
+                vm.PreviewRightItem?.KeepOnlyCommand.Execute(null);
+                return true;
+
+            default:
+                return false;
         }
     }
 
@@ -267,12 +398,49 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private void OnDuplicateCardAttached(object? sender, VisualTreeAttachmentEventArgs e)
+    private void OnThumbnailHostAttached(object? sender, VisualTreeAttachmentEventArgs e)
     {
-        if (sender is Control { DataContext: DuplicateItemViewModel itemVm }
-            && DataContext is MainViewModel mainVm)
+        if (sender is Control host)
         {
-            _ = itemVm.EnsureThumbnailLoadedAsync(mainVm.ThumbnailLoader);
+            BindThumbnailHost(host, host.DataContext as DuplicateItemViewModel);
+        }
+    }
+
+    private void OnThumbnailHostDetached(object? sender, VisualTreeAttachmentEventArgs e)
+    {
+        if (sender is Control host)
+        {
+            BindThumbnailHost(host, null);
+        }
+    }
+
+    // 虚拟化列表复用控件时只会更换 DataContext，不会重新附加到可视化树
+    private void OnThumbnailHostDataContextChanged(object? sender, EventArgs e)
+    {
+        if (sender is Control host && host.IsAttachedToVisualTree())
+        {
+            BindThumbnailHost(host, host.DataContext as DuplicateItemViewModel);
+        }
+    }
+
+    private void BindThumbnailHost(Control host, DuplicateItemViewModel? item)
+    {
+        _thumbnailHosts.Remove(host, out DuplicateItemViewModel? previous);
+
+        if (item is not null && _observedViewModel is { } vm)
+        {
+            _thumbnailHosts[host] = item;
+            item.AcquireThumbnail(vm.ThumbnailLoader);
+        }
+
+        previous?.ReleaseThumbnail();
+    }
+
+    private void OnFilmstripItemTapped(object? sender, TappedEventArgs e)
+    {
+        if (sender is Control { DataContext: DuplicateItemViewModel item })
+        {
+            _observedViewModel?.ComparePreviewItemCommand.Execute(item);
         }
     }
 

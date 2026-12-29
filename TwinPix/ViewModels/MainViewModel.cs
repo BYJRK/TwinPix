@@ -22,6 +22,8 @@ public sealed partial class MainViewModel : ObservableObject
     private const string DefaultEmptyStateSubtitle = "也可以直接把文件或文件夹拖进窗口";
     private const int SettingsSaveDelayMs = 400;
     private const int PreviewActionGuardMs = 400;
+    private const double BaseThumbnailWidth = 210;
+    private const double BaseThumbnailHeight = 120;
 
     private readonly HashCacheService _hashCache = new();
     private readonly DuplicateScannerService _scanner;
@@ -31,7 +33,8 @@ public sealed partial class MainViewModel : ObservableObject
     private int _fileSourceCount;
     private CancellationTokenSource? _scanCts;
     private CancellationTokenSource? _previewCts;
-    private bool _isLeftPreviewLoaded;
+    private int _previewGuardVersion;
+    private double _renderScaling = 1.0;
     private IReadOnlyList<DuplicateGroupViewModel>? _pendingRecycleScopeGroups;
     private CancellationTokenSource? _settingsSaveCts;
     private bool _isApplyingSettings;
@@ -83,6 +86,7 @@ public sealed partial class MainViewModel : ObservableObject
             ? theme
             : AppThemeMode.System;
         ThemeService.Apply(ThemeMode);
+        ThumbnailZoom = ThumbnailZoomLevels.MinBy(level => Math.Abs((long)level - settings.Appearance.ThumbnailZoom));
 
         AutoCheckForUpdates = settings.Update?.AutoCheck ?? true;
     }
@@ -91,7 +95,8 @@ public sealed partial class MainViewModel : ObservableObject
     {
         Appearance = new AppearanceSettings
         {
-            Theme = ThemeMode.ToString()
+            Theme = ThemeMode.ToString(),
+            ThumbnailZoom = ThumbnailZoom
         },
         Scan = new ScanSettings
         {
@@ -198,6 +203,64 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     public ThumbnailLoaderService ThumbnailLoader { get; } = new();
+
+    public IReadOnlyList<int> ThumbnailZoomLevels { get; } = [50, 75, 90, 100, 110, 125, 150, 175, 200, 250];
+
+    /// <summary>
+    /// 结果列表缩略图的缩放百分比，取值始终为 <see cref="ThumbnailZoomLevels"/> 之一。
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ThumbnailWidth))]
+    [NotifyPropertyChangedFor(nameof(ThumbnailHeight))]
+    [NotifyPropertyChangedFor(nameof(CardWidth))]
+    [NotifyPropertyChangedFor(nameof(ShowCardSpec))]
+    [NotifyCanExecuteChangedFor(nameof(StepThumbnailZoomCommand))]
+    public partial int ThumbnailZoom { get; set; } = 100;
+
+    public double ThumbnailWidth => Math.Round(BaseThumbnailWidth * ThumbnailZoom / 100);
+
+    public double ThumbnailHeight => Math.Round(BaseThumbnailHeight * ThumbnailZoom / 100);
+
+    public double CardWidth => ThumbnailWidth + 18;
+
+    // 最小一档放不下规格文字，可在详细信息中查看
+    public bool ShowCardSpec => ThumbnailZoom >= 75;
+
+    partial void OnThumbnailZoomChanged(int value)
+    {
+        UpdateThumbnailDecodeSize();
+        ScheduleSettingsSave();
+    }
+
+    private int GetThumbnailZoomIndex(string? step)
+        => ThumbnailZoomLevels.TakeWhile(level => level != ThumbnailZoom).Count()
+            + (int.TryParse(step, out int delta) ? delta : 0);
+
+    private bool CanStepThumbnailZoom(string? step)
+        => GetThumbnailZoomIndex(step) is >= 0 and var index && index < ThumbnailZoomLevels.Count;
+
+    [RelayCommand(CanExecute = nameof(CanStepThumbnailZoom))]
+    private void StepThumbnailZoom(string? step)
+        => ThumbnailZoom = ThumbnailZoomLevels[Math.Clamp(GetThumbnailZoomIndex(step), 0, ThumbnailZoomLevels.Count - 1)];
+
+    public void SetRenderScaling(double scaling)
+    {
+        _renderScaling = scaling;
+        UpdateThumbnailDecodeSize();
+    }
+
+    private void UpdateThumbnailDecodeSize()
+    {
+        if (!ThumbnailLoader.SetThumbnailDisplaySize(ThumbnailWidth * _renderScaling))
+        {
+            return;
+        }
+
+        foreach (DuplicateItemViewModel item in DuplicateGroups.SelectMany(g => g.Items))
+        {
+            item.RefreshThumbnail(ThumbnailLoader);
+        }
+    }
 
     public ObservableCollection<ScanSourceItemViewModel> Sources { get; }
 
@@ -306,6 +369,8 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasComparisonPair))]
     [NotifyPropertyChangedFor(nameof(CanShiftPreview))]
     [NotifyPropertyChangedFor(nameof(PreviewSimilarityText))]
+    [NotifyPropertyChangedFor(nameof(PreviewGroupPositionText))]
+    [NotifyCanExecuteChangedFor(nameof(ShiftPreviewGroupCommand))]
     public partial DuplicateItemViewModel? PreviewLeftItem { get; set; }
 
     [ObservableProperty]
@@ -378,6 +443,22 @@ public sealed partial class MainViewModel : ObservableObject
     public bool CanShiftPreview => PreviewLeftItem is { ParentGroup.Items.Count: > 2 };
 
     public bool CanActOnPreviewGroup => IsIdle && IsPreviewActionReady;
+
+    private int PreviewGroupIndex => PreviewLeftItem is { } left ? DuplicateGroups.IndexOf(left.ParentGroup) : -1;
+
+    public string PreviewGroupPositionText => $"{PreviewGroupIndex + 1:N0} / {DuplicateGroups.Count:N0}";
+
+    partial void OnPreviewLeftItemChanged(DuplicateItemViewModel? oldValue, DuplicateItemViewModel? newValue)
+    {
+        oldValue?.IsPreviewLeft = false;
+        newValue?.IsPreviewLeft = true;
+    }
+
+    partial void OnPreviewRightItemChanged(DuplicateItemViewModel? oldValue, DuplicateItemViewModel? newValue)
+    {
+        oldValue?.IsPreviewRight = false;
+        newValue?.IsPreviewRight = true;
+    }
 
     // 列表中的相似度均相对于基准图；对比界面的两张图可能都不是基准图，因此按当前这一对重新计算
     public string PreviewSimilarityText
@@ -833,20 +914,24 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void OpenComparisonPreview(DuplicateItemViewModel clickedItem)
     {
+        _previewGuardVersion++;
         IsPreviewActionReady = true;
         _ = ShowComparisonPreviewAsync(clickedItem);
     }
 
-    // 处理完当前组后继续对比后续的组，没有后续时返回列表
-    private async Task AdvancePreviewAsync(int groupIndex)
+    // 切换到指定的组，超出范围时返回列表
+    private async Task ShowPreviewGroupAsync(int groupIndex)
     {
-        if (groupIndex >= DuplicateGroups.Count || DuplicateGroups[groupIndex].AnchorOrRecommendedItem is not { } item)
+        if (groupIndex < 0
+            || groupIndex >= DuplicateGroups.Count
+            || DuplicateGroups[groupIndex].AnchorOrRecommendedItem is not { } item)
         {
             ClosePreview();
             return;
         }
 
         // 新图片显示之前禁用删除与忽略，防止连续点击误处理尚未看到的下一组
+        int version = ++_previewGuardVersion;
         IsPreviewActionReady = false;
         try
         {
@@ -854,7 +939,25 @@ public sealed partial class MainViewModel : ObservableObject
         }
         finally
         {
-            IsPreviewActionReady = true;
+            if (version == _previewGuardVersion)
+            {
+                IsPreviewActionReady = true;
+            }
+        }
+    }
+
+    private bool CanShiftPreviewGroup(string? direction)
+        => int.TryParse(direction, out int delta)
+            && PreviewGroupIndex is >= 0 and var index
+            && index + delta >= 0
+            && index + delta < DuplicateGroups.Count;
+
+    [RelayCommand(CanExecute = nameof(CanShiftPreviewGroup))]
+    private void ShiftPreviewGroup(string? direction)
+    {
+        if (IsPreviewOpen && int.TryParse(direction, out int delta))
+        {
+            _ = ShowPreviewGroupAsync(PreviewGroupIndex + delta);
         }
     }
 
@@ -862,99 +965,96 @@ public sealed partial class MainViewModel : ObservableObject
     {
         DuplicateGroupViewModel group = clickedItem.ParentGroup;
         DuplicateItemViewModel? anchor = group.AnchorOrRecommendedItem;
-
-        DuplicateItemViewModel left;
-        DuplicateItemViewModel? right;
-
-        if (anchor is not null && !ReferenceEquals(anchor, clickedItem))
-        {
-            left = anchor;
-            right = clickedItem;
-        }
-        else
-        {
-            left = clickedItem;
-            right = group.Items.FirstOrDefault(i => !ReferenceEquals(i, clickedItem));
-        }
-
-        PreviewLeftItem = left;
-        PreviewRightItem = right;
-        PreviewLeftBitmap = left.Thumbnail;
-        PreviewRightBitmap = right?.Thumbnail;
-        _isLeftPreviewLoaded = false;
         IsPreviewOpen = true;
 
-        return LoadPreviewBitmapsAsync(loadLeft: true);
+        return anchor is not null && !ReferenceEquals(anchor, clickedItem)
+            ? ShowPreviewPairAsync(anchor, clickedItem)
+            : ShowPreviewPairAsync(clickedItem, group.Items.FirstOrDefault(i => !ReferenceEquals(i, clickedItem)));
     }
+
+    private Task ShowPreviewPairAsync(DuplicateItemViewModel left, DuplicateItemViewModel? right)
+    {
+        PreviewLeftItem = left;
+        PreviewRightItem = right;
+        PreviewLeftBitmap = ThumbnailLoader.GetCachedPreview(left.FilePath, PreviewMaxSize) ?? left.Thumbnail;
+        PreviewRightBitmap = right is null
+            ? null
+            : ThumbnailLoader.GetCachedPreview(right.FilePath, PreviewMaxSize) ?? right.Thumbnail;
+
+        return LoadPreviewBitmapsAsync(left, right);
+    }
+
+    // 右图被选中保留而左图被放弃时，下一次对比改以选中的图为基准
+    private DuplicateItemViewModel? PreviewReferenceItem
+        => PreviewLeftItem is { IsKeep: false } && PreviewRightItem is { IsKeep: true } right ? right : PreviewLeftItem;
 
     [RelayCommand]
     private void ShiftPreviewComparison(string? direction)
     {
-        if (!IsPreviewOpen || PreviewLeftItem is null || !int.TryParse(direction, out int delta) || delta == 0)
+        if (!CanShiftPreview
+            || PreviewRightItem is not { } right
+            || PreviewReferenceItem is not { } reference
+            || !int.TryParse(direction, out int delta)
+            || delta == 0)
         {
             return;
         }
 
-        DuplicateItemViewModel left = PreviewLeftItem;
-        List<DuplicateItemViewModel> candidates = left.ParentGroup.Items
-            .Where(i => !ReferenceEquals(i, left))
-            .ToList();
-
-        if (candidates.Count < 2)
-        {
-            return;
-        }
-
-        int currentIndex = PreviewRightItem is null ? -1 : candidates.IndexOf(PreviewRightItem);
-        int nextIndex = ((currentIndex + Math.Sign(delta)) % candidates.Count + candidates.Count) % candidates.Count;
-        DuplicateItemViewModel next = candidates[nextIndex];
-
-        PreviewRightItem = next;
-        PreviewRightBitmap = next.Thumbnail;
-
-        _ = LoadPreviewBitmapsAsync(loadLeft: !_isLeftPreviewLoaded);
+        ComparePreviewItem(FindPreviewCandidate(right, reference, Math.Sign(delta)));
     }
 
-    private async Task LoadPreviewBitmapsAsync(bool loadLeft)
+    private static DuplicateItemViewModel FindPreviewCandidate(
+        DuplicateItemViewModel current,
+        DuplicateItemViewModel reference,
+        int step)
+    {
+        ObservableCollection<DuplicateItemViewModel> items = current.ParentGroup.Items;
+        int index = items.IndexOf(current);
+        do
+        {
+            index = (index + step + items.Count) % items.Count;
+        }
+        while (ReferenceEquals(items[index], reference));
+
+        return items[index];
+    }
+
+    /// <summary>
+    /// 将指定图片显示在右侧。选择的正是左图时，原右图换到左侧。
+    /// </summary>
+    [RelayCommand]
+    private void ComparePreviewItem(DuplicateItemViewModel? item)
+    {
+        if (!IsPreviewOpen || item is null || ReferenceEquals(item, PreviewRightItem))
+        {
+            return;
+        }
+
+        DuplicateItemViewModel? reference = ReferenceEquals(item, PreviewLeftItem) ? PreviewRightItem : PreviewReferenceItem;
+        if (reference is not null)
+        {
+            _ = ShowPreviewPairAsync(reference, item);
+        }
+    }
+
+    private async Task LoadPreviewBitmapsAsync(DuplicateItemViewModel left, DuplicateItemViewModel? right)
     {
         _previewCts?.Cancel();
         _previewCts?.Dispose();
         _previewCts = new CancellationTokenSource();
         CancellationToken ct = _previewCts.Token;
 
-        DuplicateItemViewModel? left = PreviewLeftItem;
-        DuplicateItemViewModel? right = PreviewRightItem;
-        if (left is null)
-        {
-            return;
-        }
-
         IsPreviewLoading = true;
 
         try
         {
-            Task<WriteableBitmap?>? leftTask = loadLeft
-                ? ThumbnailLoader.LoadLargePreviewAsync(left.FilePath, PreviewMaxSize, ct)
-                : null;
-            Task<WriteableBitmap?>? rightTask = right is not null
-                ? ThumbnailLoader.LoadLargePreviewAsync(right.FilePath, PreviewMaxSize, ct)
-                : null;
+            await Task.WhenAll(
+                LoadPreviewBitmapAsync(left, bitmap => PreviewLeftBitmap = bitmap, ct),
+                right is null ? Task.CompletedTask : LoadPreviewBitmapAsync(right, bitmap => PreviewRightBitmap = bitmap, ct));
 
-            WriteableBitmap? leftBmp = leftTask is not null ? await leftTask : null;
-            WriteableBitmap? rightBmp = rightTask is not null ? await rightTask : null;
-
-            if (!ct.IsCancellationRequested)
+            if (!ct.IsCancellationRequested && right is not null && CanShiftPreview)
             {
-                if (leftBmp is not null)
-                {
-                    PreviewLeftBitmap = leftBmp;
-                    _isLeftPreviewLoaded = true;
-                }
-
-                if (rightBmp is not null)
-                {
-                    PreviewRightBitmap = rightBmp;
-                }
+                _ = PreloadPreviewAsync(FindPreviewCandidate(right, left, 1), ct);
             }
         }
         catch (OperationCanceledException)
@@ -970,6 +1070,27 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    private async Task LoadPreviewBitmapAsync(DuplicateItemViewModel item, Action<WriteableBitmap> apply, CancellationToken ct)
+    {
+        WriteableBitmap? bitmap = await ThumbnailLoader.LoadPreviewAsync(item.FilePath, PreviewMaxSize, ct);
+        if (bitmap is not null && !ct.IsCancellationRequested)
+        {
+            apply(bitmap);
+        }
+    }
+
+    private async Task PreloadPreviewAsync(DuplicateItemViewModel item, CancellationToken ct)
+    {
+        try
+        {
+            await ThumbnailLoader.LoadPreviewAsync(item.FilePath, PreviewMaxSize, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            // 预加载被新的切换取代
+        }
+    }
+
     [RelayCommand]
     private void ClosePreview()
     {
@@ -980,7 +1101,7 @@ public sealed partial class MainViewModel : ObservableObject
         PreviewRightItem = null;
         PreviewLeftBitmap = null;
         PreviewRightBitmap = null;
-        _isLeftPreviewLoaded = false;
+        ThumbnailLoader.ClearPreviews();
     }
 
     private bool CanRequestRecycle() => IsIdle && TotalRecycleCount > 0;
@@ -1053,7 +1174,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             if (isPreviewing)
             {
-                _ = AdvancePreviewAsync(groupIndex);
+                _ = ShowPreviewGroupAsync(groupIndex);
             }
         }
     }
@@ -1150,7 +1271,7 @@ public sealed partial class MainViewModel : ObservableObject
                 {
                     // 保留多张时该组仍在列表中，需要跳过它
                     int nextIndex = DuplicateGroups.Contains(previewedGroup) ? previewedIndex + 1 : previewedIndex;
-                    _ = AdvancePreviewAsync(nextIndex);
+                    _ = ShowPreviewGroupAsync(nextIndex);
                 }
             }
 

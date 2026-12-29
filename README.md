@@ -15,6 +15,7 @@ Whether an image was converted to another format, compressed or resized, or capt
   - Groups similar images row by row and automatically recommends the best copy to keep (e.g., highest resolution).
   - Click any card to toggle Keep / Recycle, or click `ⓘ` to inspect full path, dimensions, and file size.
   - Hover a thumbnail and click the zoom button for full-screen side-by-side comparison with **synchronized zoom & pan**, plus `←` / `→` keyboard switching. Clean or ignore the group right there and move straight on to the next one.
+  - Cull burst shots quickly: pick any shot from the filmstrip, press `1` / `2` to keep only the left / right one, and use `↑` / `↓` to move between groups. Resize list thumbnails from 50% to 250% with the zoom buttons or `Ctrl` + mouse wheel.
 - **Safe by Default**: Every removed image—whether from a single group or a bulk cleanup—is **moved to the system Recycle Bin**, never permanently deleted.
 - **Polished Experience & Auto-Updates**: Supports Light, Dark, and System themes, remembers your preferences, and includes one-click delta updates in the installed version.
 

@@ -13,6 +13,8 @@ public sealed class AppSettings
 public sealed class AppearanceSettings
 {
     public string Theme { get; set; } = nameof(AppThemeMode.System);
+
+    public int ThumbnailZoom { get; set; } = 100;
 }
 
 public sealed class UpdateSettings

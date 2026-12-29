@@ -243,9 +243,9 @@ public static class MagickImageService
                 FrameCount = 1
             };
 
-            if (maxDimension <= 512 && ImageFormatCatalog.IsJpegExtension(filePath))
+            if (maxDimension <= 1024 && ImageFormatCatalog.IsJpegExtension(filePath))
             {
-                uint hint = maxDimension * 2;
+                uint hint = Math.Min(maxDimension * 2, 1024);
                 settings.SetDefine(MagickFormat.Jpeg, "size", $"{hint}x{hint}");
             }
 
