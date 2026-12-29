@@ -338,7 +338,7 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
                 return ValueTask.CompletedTask;
             }).ConfigureAwait(false);
 
-        // 第三阶段：按推荐保留优先级排序 + SIMD (AVX2 VPXOR + POPCNT) 锚点聚类分组
+        // 第三阶段：SIMD (AVX2 VPXOR + POPCNT) 两两比对，再按相似程度由高到低合并分组
         progress?.Report(new ScanProgressReport("正在执行 SIMD 特征比对与重复分组…", totalToDecode, totalToDecode, failed, 1.0, cachedCount));
 
         List<DuplicateGroupResult> groups = await Task.Run(
@@ -417,104 +417,143 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
     // 进度按预估工作量而非张数推进，避免大图集中在后半段时进度条越走越慢
     private static long EstimateDecodeWork(long sizeBytes) => sizeBytes + DecodeOverheadBytes;
 
+    /// <summary>
+    /// 从最相似的一对开始逐步合并，并限制组内任意两张图片的差异，避免相似图片被不够接近的组抢先归入。
+    /// 分组结果与保留策略无关，保留策略仅决定组内的排序与推荐项。
+    /// </summary>
     private static List<DuplicateGroupResult> ClusterPerceptualMatches(
         List<ScannedImageRecord> records,
         ScanOptions options,
         CancellationToken cancellationToken)
     {
-        int n = records.Count;
-        if (n < 2)
-        {
-            return [];
-        }
-
-        // 先按推荐保留策略排序，使得每组第一个未分配元素天然就是综合质量最优的基准图（Anchor）
-        records.Sort((a, b) => KeepRecommendationHelper.CompareKeepPriority(a, b, options.KeepStrategy));
+        // 哈希与宽高比都相同的图片必然同组，先折叠为一个节点，避免大量相同图片产生平方级的配对
+        List<ScannedImageRecord>[] nodes = records
+            .GroupBy(r => (r.PerceptualHash, r.AspectRatio))
+            .OrderBy(g => g.Key.PerceptualHash)
+            .ThenBy(g => g.Key.AspectRatio)
+            .Select(g => g.ToList())
+            .ToArray();
 
         int maxDistance = SimdImageHasher.ThresholdPercentToMaxDistance(options.SimilarityThresholdPercent);
-        ulong[] hashes = new ulong[n];
-        for (int i = 0; i < n; i++)
+        List<(int Left, int Right)>[] pairsByDistance = FindSimilarPairs(nodes, maxDistance, options, cancellationToken);
+
+        // 组内差异允许略高于阈值：过严会漏掉与部分成员相似的图片，不加限制则会把不相干的图片逐级串联到一起
+        int maxGroupDistance = maxDistance * 5 / 4;
+        int[] clusterOf = Enumerable.Range(0, nodes.Length).ToArray();
+        List<int>[] clusters = clusterOf.Select(i => new List<int> { i }).ToArray();
+
+        foreach (List<(int Left, int Right)> pairs in pairsByDistance)
         {
-            hashes[i] = records[i].PerceptualHash;
+            cancellationToken.ThrowIfCancellationRequested();
+
+            foreach ((int left, int right) in pairs)
+            {
+                List<int> target = clusters[clusterOf[left]];
+                List<int> source = clusters[clusterOf[right]];
+                if (ReferenceEquals(target, source) || !CanMerge(target, source))
+                {
+                    continue;
+                }
+
+                int targetId = clusterOf[left];
+                foreach (int node in source)
+                {
+                    clusterOf[node] = targetId;
+                }
+
+                target.AddRange(source);
+                source.Clear();
+            }
         }
 
-        byte[] assigned = new byte[n];
-        int[] matchedIndices = new int[n];
-        var groups = new List<DuplicateGroupResult>();
-        int groupNumber = 1;
+        Comparison<ScannedImageRecord> byKeepPriority = (a, b) => KeepRecommendationHelper.CompareKeepPriority(a, b, options.KeepStrategy);
+        var groups = new List<List<ScannedImageRecord>>();
+        foreach (List<int> cluster in clusters)
+        {
+            List<ScannedImageRecord> images = cluster.SelectMany(node => nodes[node]).ToList();
+            if (images.Count >= 2)
+            {
+                images.Sort(byKeepPriority);
+                groups.Add(images);
+            }
+        }
 
-        for (int i = 0; i < n - 1; i++)
+        groups.Sort((a, b) => byKeepPriority(a[0], b[0]));
+        return groups.Select((images, index) => CreatePerceptualGroup(index + 1, images)).ToList();
+
+        bool CanMerge(List<int> first, List<int> second)
+        {
+            foreach (int a in first)
+            {
+                foreach (int b in second)
+                {
+                    if (SimdImageHasher.HammingDistance(nodes[a][0].PerceptualHash, nodes[b][0].PerceptualHash) > maxGroupDistance
+                        || (options.AspectRatioGuard && !IsAspectRatioCompatible(nodes[a][0], nodes[b][0], options.MaxAspectRatioRelativeDiff)))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// 找出所有达到阈值的节点对，按汉明距离分桶返回。
+    /// </summary>
+    private static List<(int Left, int Right)>[] FindSimilarPairs(
+        List<ScannedImageRecord>[] nodes,
+        int maxDistance,
+        ScanOptions options,
+        CancellationToken cancellationToken)
+    {
+        var pairsByDistance = new List<(int Left, int Right)>[maxDistance + 1];
+        for (int d = 0; d <= maxDistance; d++)
+        {
+            pairsByDistance[d] = [];
+        }
+
+        ulong[] hashes = nodes.Select(n => n[0].PerceptualHash).ToArray();
+        int[] matches = new int[nodes.Length];
+
+        for (int i = 0; i < nodes.Length - 1; i++)
         {
             if ((i & 255) == 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
-            if (assigned[i] != 0)
+            SimdImageHasher.FindMatchesWithinDistance(hashes[i], hashes, i + 1, maxDistance, matches, out int matchCount);
+            foreach (int j in matches.AsSpan(0, matchCount))
             {
-                continue;
-            }
-
-            ScannedImageRecord anchor = records[i];
-            SimdImageHasher.FindMatchesWithinDistance(
-                hashes[i],
-                hashes,
-                assigned,
-                i + 1,
-                maxDistance,
-                matchedIndices,
-                out int rawMatchCount);
-
-            if (rawMatchCount == 0)
-            {
-                continue;
-            }
-
-            List<DuplicateMatchItem>? groupItems = null;
-
-            for (int m = 0; m < rawMatchCount; m++)
-            {
-                int candidateIdx = matchedIndices[m];
-                ScannedImageRecord candidate = records[candidateIdx];
-
-                if (options.AspectRatioGuard && !IsAspectRatioCompatible(anchor, candidate, options.MaxAspectRatioRelativeDiff))
+                if (!options.AspectRatioGuard || IsAspectRatioCompatible(nodes[i][0], nodes[j][0], options.MaxAspectRatioRelativeDiff))
                 {
-                    continue;
+                    pairsByDistance[SimdImageHasher.HammingDistance(hashes[i], hashes[j])].Add((i, j));
                 }
-
-                if (groupItems is null)
-                {
-                    assigned[i] = 1;
-                    groupItems =
-                    [
-                        new DuplicateMatchItem(
-                            Image: anchor,
-                            IsAnchor: true,
-                            HammingDistance: 0,
-                            SimilarityPercent: 100.0,
-                            RecommendedKeep: true)
-                    ];
-                }
-
-                assigned[candidateIdx] = 1;
-                int dist = SimdImageHasher.HammingDistance(anchor.PerceptualHash, candidate.PerceptualHash);
-                double sim = SimdImageHasher.DistanceToSimilarityPercent(dist);
-
-                groupItems.Add(new DuplicateMatchItem(
-                    Image: candidate,
-                    IsAnchor: false,
-                    HammingDistance: dist,
-                    SimilarityPercent: sim,
-                    RecommendedKeep: false));
-            }
-
-            if (groupItems is { Count: >= 2 })
-            {
-                groups.Add(new DuplicateGroupResult(groupNumber++, groupItems));
             }
         }
 
-        return groups;
+        return pairsByDistance;
+    }
+
+    private static DuplicateGroupResult CreatePerceptualGroup(int groupIndex, List<ScannedImageRecord> images)
+    {
+        ScannedImageRecord anchor = images[0];
+        List<DuplicateMatchItem> items = images
+            .Select((image, index) =>
+            {
+                int distance = SimdImageHasher.HammingDistance(anchor.PerceptualHash, image.PerceptualHash);
+                return new DuplicateMatchItem(
+                    Image: image,
+                    IsAnchor: index == 0,
+                    HammingDistance: distance,
+                    SimilarityPercent: SimdImageHasher.DistanceToSimilarityPercent(distance),
+                    RecommendedKeep: index == 0);
+            })
+            .ToList();
+
+        return new DuplicateGroupResult(groupIndex, items);
     }
 
     private static bool IsAspectRatioCompatible(

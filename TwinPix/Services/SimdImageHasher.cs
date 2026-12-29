@@ -327,7 +327,6 @@ public static class SimdImageHasher
     public static void FindMatchesWithinDistance(
         ulong anchorHash,
         ReadOnlySpan<ulong> candidateHashes,
-        ReadOnlySpan<byte> assignedFlags,
         int startIndex,
         int maxDistance,
         Span<int> matchedIndicesBuffer,
@@ -346,22 +345,15 @@ public static class SimdImageHasher
 
             for (; i <= length - 4; i += 4)
             {
-                // 如果这 4 个候选项均已被分配到前面的组，整块跳过
-                if ((assignedFlags[i] & assignedFlags[i + 1] & assignedFlags[i + 2] & assignedFlags[i + 3]) != 0)
-                {
-                    continue;
-                }
-
                 Vector256<ulong> batch = Vector256.LoadUnsafe(ref hashesRef, (nuint)i);
                 Vector256<ulong> xored = anchorVec ^ batch;
                 xored.StoreUnsafe(ref xorRef);
 
                 for (int lane = 0; lane < 4; lane++)
                 {
-                    int idx = i + lane;
-                    if (assignedFlags[idx] == 0 && BitOperations.PopCount(xorLane[lane]) <= maxDistance)
+                    if (BitOperations.PopCount(xorLane[lane]) <= maxDistance)
                     {
-                        matchedIndicesBuffer[matchCount++] = idx;
+                        matchedIndicesBuffer[matchCount++] = i + lane;
                     }
                 }
             }
@@ -369,7 +361,7 @@ public static class SimdImageHasher
 
         for (; i < length; i++)
         {
-            if (assignedFlags[i] == 0 && BitOperations.PopCount(anchorHash ^ candidateHashes[i]) <= maxDistance)
+            if (BitOperations.PopCount(anchorHash ^ candidateHashes[i]) <= maxDistance)
             {
                 matchedIndicesBuffer[matchCount++] = i;
             }
