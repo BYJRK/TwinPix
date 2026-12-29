@@ -19,7 +19,8 @@ public sealed class UpdateService
     {
         try
         {
-            var source = new GithubSource(GitHubRepoUrl, accessToken: null, prerelease: false);
+            // 直接读取最新正式 Release 的附件，不经过 GitHub API；匿名 API 每个 IP 每小时仅 60 次，共享代理出口下很容易耗尽
+            var source = new SimpleWebSource(GitHubReleasesUrl + "/latest/download/");
             _updateManager = new UpdateManager(source);
         }
         catch
