@@ -8,10 +8,19 @@ public sealed record ScanOptions(
     int SimilarityThresholdPercent,
     bool IncludeSubdirectories,
     bool AspectRatioGuard,
+    bool CaptureTimeGuard,
     KeepSelectionStrategy KeepStrategy,
     bool UseHashCache,
     int MaxDegreeOfParallelism = 0,
     double MaxAspectRatioRelativeDiff = 0.08);
+
+/// <summary>
+/// 用于相似比较的图片特征：哈希类算法使用 <paramref name="Hash"/>，内容识别使用 <paramref name="Embedding"/>。
+/// </summary>
+public readonly record struct ImageFeature(
+    ulong Hash,
+    float[]? Embedding = null,
+    DateTime? CaptureTime = null);
 
 public sealed record ScannedImageRecord(
     string FilePath,
@@ -23,7 +32,9 @@ public sealed record ScannedImageRecord(
     int Width,
     int Height,
     ulong ExactFileHash,
-    ulong PerceptualHash)
+    ulong PerceptualHash,
+    float[]? Embedding = null,
+    DateTime? CaptureTime = null)
 {
     public long PixelCount => (long)Width * Height;
 
@@ -33,7 +44,6 @@ public sealed record ScannedImageRecord(
 public sealed record DuplicateMatchItem(
     ScannedImageRecord Image,
     bool IsAnchor,
-    int HammingDistance,
     double SimilarityPercent,
     bool RecommendedKeep);
 

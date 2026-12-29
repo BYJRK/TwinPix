@@ -10,6 +10,7 @@ Whether an image was converted to another format, compressed or resized, or capt
 
 - **100+ Image Formats Out of the Box**: Natively reads JPG, PNG, WebP, AVIF, JXL, HEIC, GIF, TIFF, PSD, and common camera RAW files with no pre-conversion required.
 - **Exact & Visual Similarity Matching**: Combines perceptual similarity matching with exact duplicate detection. Pick a preset (Strict / Recommended / Loose) or fine-tune the similarity threshold to catch re-encoded, resized, or format-converted duplicates.
+- **Find Similar Shots with On-Device AI**: Groups burst shots and photos of the same scene by content, even when the framing or orientation differs, so you can keep the best one. Runs entirely offline—your photos are never uploaded.
 - **Fast, Native, Zero Runtime Setup**: Compiled natively with multi-threaded scanning—no separate runtime installation needed, built to handle large local photo libraries quickly.
 - **Effortless Review & Side-by-Side Comparison**:
   - Groups similar images row by row and automatically recommends the best copy to keep (e.g., highest resolution).

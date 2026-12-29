@@ -22,6 +22,7 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
         Action<DuplicateGroupViewModel> onIgnoreGroupRequested)
     {
         GroupNumber = result.GroupIndex;
+        IsContentBased = result.Items.Any(i => i.Image.Embedding is not null);
         _onGroupStatsChanged = onGroupStatsChanged;
         _onDeleteGroupRequested = onDeleteGroupRequested;
         _onIgnoreGroupRequested = onIgnoreGroupRequested;
@@ -38,6 +39,11 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
     }
 
     public ObservableCollection<DuplicateItemViewModel> Items { get; }
+
+    /// <summary>
+    /// 组内是否为内容相似的不同照片。此时每张都可能值得保留，默认全部保留，由用户挑选后才标记待删。
+    /// </summary>
+    public bool IsContentBased { get; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(GroupTitle))]
@@ -62,7 +68,7 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
     public DuplicateItemViewModel? AnchorOrRecommendedItem
         => Items.FirstOrDefault(i => i.IsRecommended) ?? Items.FirstOrDefault();
 
-    public void ApplyKeepStrategy(KeepSelectionStrategy strategy, bool notifyGlobal = true)
+    public void ApplyKeepStrategy(KeepSelectionStrategy strategy, bool updateKeep = true, bool notifyGlobal = true)
     {
         if (Items.Count == 0)
         {
@@ -81,7 +87,7 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
         foreach (DuplicateItemViewModel item in Items)
         {
             bool isWinner = ReferenceEquals(item, best);
-            item.SetKeepSilently(keep: isWinner, recommended: isWinner);
+            item.SetKeepSilently(keep: updateKeep ? isWinner : item.IsKeep, recommended: isWinner);
         }
 
         RaiseLocalStatsChanged();

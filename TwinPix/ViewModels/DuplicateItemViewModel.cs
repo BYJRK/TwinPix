@@ -27,14 +27,13 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
         Record = match.Image;
         ParentGroup = parentGroup;
         IsAnchor = match.IsAnchor;
-        HammingDistance = match.HammingDistance;
         SimilarityPercent = match.SimilarityPercent;
         _onKeepChanged = onKeepChanged;
         _onInspectRequested = onInspectRequested;
 
         _suppressKeepNotification = true;
         IsRecommended = match.RecommendedKeep;
-        IsKeep = match.RecommendedKeep;
+        IsKeep = match.RecommendedKeep || parentGroup.IsContentBased;
         _suppressKeepNotification = false;
     }
 
@@ -43,8 +42,6 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
     public DuplicateGroupViewModel ParentGroup { get; }
 
     public bool IsAnchor { get; }
-
-    public int HammingDistance { get; }
 
     public double SimilarityPercent { get; }
 

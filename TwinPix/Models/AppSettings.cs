@@ -34,5 +34,7 @@ public sealed class ScanSettings
 
     public bool AspectRatioGuard { get; set; } = true;
 
+    public bool CaptureTimeGuard { get; set; } = true;
+
     public bool CacheHashes { get; set; } = true;
 }

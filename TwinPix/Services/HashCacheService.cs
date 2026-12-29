@@ -14,15 +14,16 @@ public readonly record struct CachedImage(
     int Height,
     string FormatName,
     ulong? ExactHash,
-    ulong? PerceptualHash);
+    ImageFeature? Feature);
 
 /// <summary>
 /// 图片哈希的本地 SQLite 缓存。缓存仅用于加速，任何读写失败都不得影响扫描本身。
 /// </summary>
 public sealed class HashCacheService(string? filePath = null)
 {
-    // 修改表结构，或任何影响哈希结果的逻辑（解码、缩放、灰度、哈希算法）时必须递增，使旧缓存整体失效
-    private const int CacheVersion = 1;
+    // 修改任何影响哈希或特征结果的逻辑（解码、缩放、灰度、哈希算法、模型）时必须递增，使旧缓存整体失效。
+    // 仅新增列时递增后可像版本 1 一样迁移，保留已有结果
+    private const int CacheVersion = 2;
 
     private readonly Lock _gate = new();
 
@@ -127,7 +128,19 @@ public sealed class HashCacheService(string? filePath = null)
             connection.Open();
             using SqliteCommand command = connection.CreateCommand();
             command.CommandText = "PRAGMA user_version";
-            if (Convert.ToInt32(command.ExecuteScalar()) != CacheVersion)
+            int version = Convert.ToInt32(command.ExecuteScalar());
+            if (version == 1)
+            {
+                command.CommandText = $"""
+                    BEGIN IMMEDIATE;
+                    ALTER TABLE images ADD COLUMN dinov2 BLOB;
+                    ALTER TABLE images ADD COLUMN taken INTEGER;
+                    PRAGMA user_version = {CacheVersion};
+                    COMMIT;
+                    """;
+                command.ExecuteNonQuery();
+            }
+            else if (version != CacheVersion)
             {
                 command.CommandText = $"""
                     BEGIN IMMEDIATE;
@@ -143,7 +156,9 @@ public sealed class HashCacheService(string? filePath = null)
                         phash INTEGER,
                         dhash INTEGER,
                         mhash INTEGER,
-                        ahash INTEGER
+                        ahash INTEGER,
+                        dinov2 BLOB,
+                        taken INTEGER
                     ) WITHOUT ROWID;
                     PRAGMA user_version = {CacheVersion};
                     COMMIT;
@@ -176,10 +191,10 @@ public sealed class HashCacheSession : IDisposable
         int? Height = null,
         string? FormatName = null,
         ulong? ExactHash = null,
-        ulong? PerceptualHash = null);
+        ImageFeature? Feature = null);
 
     private readonly SqliteConnection _connection;
-    private readonly string _hashColumn;
+    private readonly string _featureColumn;
     private readonly Func<bool> _deleteFiles;
     private readonly Lock _pendingGate = new();
     private readonly Lock _connectionGate = new();
@@ -191,8 +206,9 @@ public sealed class HashCacheSession : IDisposable
     {
         _connection = connection;
         _deleteFiles = deleteFiles;
-        _hashColumn = algorithm switch
+        _featureColumn = algorithm switch
         {
+            HashAlgorithmKind.DinoV2 => "dinov2",
             HashAlgorithmKind.DHash => "dhash",
             HashAlgorithmKind.MHash => "mhash",
             HashAlgorithmKind.AHash => "ahash",
@@ -216,7 +232,7 @@ public sealed class HashCacheSession : IDisposable
             {
                 using SqliteCommand command = _connection.CreateCommand();
                 command.CommandText = $"""
-                    SELECT width, height, format, exact, {_hashColumn}
+                    SELECT width, height, format, exact, {_featureColumn}, taken
                     FROM images
                     WHERE path = $path AND size = $size AND mtime = $mtime
                     """;
@@ -239,7 +255,7 @@ public sealed class HashCacheSession : IDisposable
                             reader.IsDBNull(1) ? 0 : reader.GetInt32(1),
                             reader.IsDBNull(2) ? string.Empty : reader.GetString(2),
                             reader.IsDBNull(3) ? null : unchecked((ulong)reader.GetInt64(3)),
-                            reader.IsDBNull(4) ? null : unchecked((ulong)reader.GetInt64(4)));
+                            ReadFeature(reader));
                     }
                 }
             }
@@ -262,8 +278,8 @@ public sealed class HashCacheSession : IDisposable
         int width,
         int height,
         string formatName,
-        ulong perceptualHash)
-        => Enqueue(new Entry(path, sizeBytes, lastWriteUtc.Ticks, width, height, formatName, PerceptualHash: perceptualHash));
+        ImageFeature feature)
+        => Enqueue(new Entry(path, sizeBytes, lastWriteUtc.Ticks, width, height, formatName, Feature: feature));
 
     public void Dispose()
     {
@@ -317,14 +333,15 @@ public sealed class HashCacheSession : IDisposable
                 // 文件已变化时先移除旧行，避免残留其他算法的过期哈希；未变化时只补充新得到的列
                 command.CommandText = $"""
                     DELETE FROM images WHERE path = $path AND (size <> $size OR mtime <> $mtime);
-                    INSERT INTO images (path, size, mtime, width, height, format, exact, {_hashColumn})
-                    VALUES ($path, $size, $mtime, $width, $height, $format, $exact, $hash)
+                    INSERT INTO images (path, size, mtime, width, height, format, exact, {_featureColumn}, taken)
+                    VALUES ($path, $size, $mtime, $width, $height, $format, $exact, $feature, $taken)
                     ON CONFLICT (path) DO UPDATE SET
                         width = COALESCE(excluded.width, width),
                         height = COALESCE(excluded.height, height),
                         format = COALESCE(excluded.format, format),
                         exact = COALESCE(excluded.exact, exact),
-                        {_hashColumn} = COALESCE(excluded.{_hashColumn}, {_hashColumn});
+                        {_featureColumn} = COALESCE(excluded.{_featureColumn}, {_featureColumn}),
+                        taken = COALESCE(excluded.taken, taken);
                     """;
                 SqliteParameter path = command.Parameters.Add("$path", SqliteType.Text);
                 SqliteParameter size = command.Parameters.Add("$size", SqliteType.Integer);
@@ -333,7 +350,8 @@ public sealed class HashCacheSession : IDisposable
                 SqliteParameter height = command.Parameters.Add("$height", SqliteType.Integer);
                 SqliteParameter format = command.Parameters.Add("$format", SqliteType.Text);
                 SqliteParameter exact = command.Parameters.Add("$exact", SqliteType.Integer);
-                SqliteParameter hash = command.Parameters.Add("$hash", SqliteType.Integer);
+                SqliteParameter feature = command.Parameters.Add("$feature", _featureColumn == "dinov2" ? SqliteType.Blob : SqliteType.Integer);
+                SqliteParameter taken = command.Parameters.Add("$taken", SqliteType.Integer);
 
                 foreach (Entry entry in batch)
                 {
@@ -344,7 +362,10 @@ public sealed class HashCacheSession : IDisposable
                     height.Value = entry.Height ?? (object)DBNull.Value;
                     format.Value = entry.FormatName ?? (object)DBNull.Value;
                     exact.Value = ToDbValue(entry.ExactHash);
-                    hash.Value = ToDbValue(entry.PerceptualHash);
+                    feature.Value = entry.Feature is { Embedding: { } embedding }
+                        ? ImageEmbedder.Pack(embedding)
+                        : ToDbValue(entry.Feature?.Hash);
+                    taken.Value = entry.Feature?.CaptureTime?.Ticks ?? (object)DBNull.Value;
                     command.ExecuteNonQuery();
                 }
 
@@ -361,6 +382,22 @@ public sealed class HashCacheSession : IDisposable
     {
         _isBroken = true;
         _isCorrupt |= ex is SqliteException sqliteEx && HashCacheService.IsCorruption(sqliteEx);
+    }
+
+    private static ImageFeature? ReadFeature(SqliteDataReader reader)
+    {
+        const int FeatureColumn = 4;
+        const int TakenColumn = 5;
+
+        return reader.GetValue(FeatureColumn) switch
+        {
+            long hash => new ImageFeature(unchecked((ulong)hash)),
+            byte[] { Length: ImageEmbedder.Dimensions } packed => new ImageFeature(
+                0UL,
+                ImageEmbedder.Unpack(packed),
+                reader.IsDBNull(TakenColumn) ? null : new DateTime(reader.GetInt64(TakenColumn))),
+            _ => null
+        };
     }
 
     // SQLite 只有有符号 64 位整数，按位转换保存

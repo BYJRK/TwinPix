@@ -80,6 +80,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         IncludeSubdirectories = settings.Scan.IncludeSubdirectories;
         AspectRatioGuard = settings.Scan.AspectRatioGuard;
+        CaptureTimeGuard = settings.Scan.CaptureTimeGuard;
         IsHashCacheEnabled = settings.Scan.CacheHashes;
 
         ThemeMode = Enum.TryParse(settings.Appearance.Theme, ignoreCase: true, out AppThemeMode theme) && Enum.IsDefined(theme)
@@ -105,6 +106,7 @@ public sealed partial class MainViewModel : ObservableObject
             KeepStrategy = SelectedKeepStrategy.Strategy.ToString(),
             IncludeSubdirectories = IncludeSubdirectories,
             AspectRatioGuard = AspectRatioGuard,
+            CaptureTimeGuard = CaptureTimeGuard,
             CacheHashes = IsHashCacheEnabled
         },
         Update = new UpdateSettings
@@ -162,6 +164,8 @@ public sealed partial class MainViewModel : ObservableObject
     partial void OnIncludeSubdirectoriesChanged(bool value) => ScheduleSettingsSave();
 
     partial void OnAspectRatioGuardChanged(bool value) => ScheduleSettingsSave();
+
+    partial void OnCaptureTimeGuardChanged(bool value) => ScheduleSettingsSave();
 
     partial void OnIsHashCacheEnabledChanged(bool value) => ScheduleSettingsSave();
 
@@ -281,9 +285,9 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ThresholdCompactBadgeText))]
     [NotifyPropertyChangedFor(nameof(CompactSettingsSummaryText))]
     [NotifyPropertyChangedFor(nameof(AlgorithmHintText))]
-    [NotifyPropertyChangedFor(nameof(IsPreset97))]
-    [NotifyPropertyChangedFor(nameof(IsPreset92))]
-    [NotifyPropertyChangedFor(nameof(IsPreset85))]
+    [NotifyPropertyChangedFor(nameof(IsStrictPreset))]
+    [NotifyPropertyChangedFor(nameof(IsNormalPreset))]
+    [NotifyPropertyChangedFor(nameof(IsLoosePreset))]
     public partial AlgorithmOption SelectedAlgorithm { get; set; }
 
     [ObservableProperty]
@@ -291,9 +295,9 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ThresholdDisplayText))]
     [NotifyPropertyChangedFor(nameof(ThresholdCompactBadgeText))]
     [NotifyPropertyChangedFor(nameof(CompactSettingsSummaryText))]
-    [NotifyPropertyChangedFor(nameof(IsPreset97))]
-    [NotifyPropertyChangedFor(nameof(IsPreset92))]
-    [NotifyPropertyChangedFor(nameof(IsPreset85))]
+    [NotifyPropertyChangedFor(nameof(IsStrictPreset))]
+    [NotifyPropertyChangedFor(nameof(IsNormalPreset))]
+    [NotifyPropertyChangedFor(nameof(IsLoosePreset))]
     public partial double SimilarityThreshold { get; set; }
 
     [ObservableProperty]
@@ -301,6 +305,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     [ObservableProperty]
     public partial bool AspectRatioGuard { get; set; } = true;
+
+    [ObservableProperty]
+    public partial bool CaptureTimeGuard { get; set; } = true;
 
     [ObservableProperty]
     public partial bool IsHashCacheEnabled { get; set; } = true;
@@ -470,16 +477,18 @@ public sealed partial class MainViewModel : ObservableObject
                 return string.Empty;
             }
 
-            int distance = SimdImageHasher.HammingDistance(left.Record.PerceptualHash, right.Record.PerceptualHash);
-            return $"相似度 {SimdImageHasher.DistanceToSimilarityPercent(distance):F1}%";
+            return $"相似度 {SimilarityGrouper.GetSimilarityPercent(left.Record, right.Record):F1}%";
         }
     }
 
-    public bool IsPreset97 => SelectedAlgorithm.SupportsThreshold && SimilarityThresholdPercent == 97;
+    public bool IsStrictPreset => IsPresetSelected(SelectedAlgorithm.StrictPreset);
 
-    public bool IsPreset92 => SelectedAlgorithm.SupportsThreshold && SimilarityThresholdPercent == 92;
+    public bool IsNormalPreset => IsPresetSelected(SelectedAlgorithm.NormalPreset);
 
-    public bool IsPreset85 => SelectedAlgorithm.SupportsThreshold && SimilarityThresholdPercent == 85;
+    public bool IsLoosePreset => IsPresetSelected(SelectedAlgorithm.LoosePreset);
+
+    private bool IsPresetSelected(ThresholdPreset preset)
+        => SelectedAlgorithm.SupportsThreshold && SimilarityThresholdPercent == preset.Percent;
 
     public bool HasAnyZeroKeepWarning => ZeroKeepWarningGroupCount > 0;
 
@@ -499,6 +508,11 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             int pct = SimilarityThresholdPercent;
+            if (SelectedAlgorithm.IsContentBased)
+            {
+                return $"画面内容相似度不低于 {pct}%";
+            }
+
             int maxBits = SimdImageHasher.ThresholdPercentToMaxDistance(pct);
             return $"{pct}%（允许 ≤ {maxBits}/64 bit 差异）";
         }
@@ -514,13 +528,18 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             int pct = SimilarityThresholdPercent;
+            if (SelectedAlgorithm.IsContentBased)
+            {
+                return $"{pct}%";
+            }
+
             int maxBits = SimdImageHasher.ThresholdPercentToMaxDistance(pct);
             return $"{pct}% · ≤{maxBits} bit";
         }
     }
 
     public string CompactSettingsSummaryText => SelectedAlgorithm.SupportsThreshold
-        ? $"{SelectedAlgorithm.Kind} · {SimilarityThresholdPercent}%"
+        ? $"{SelectedAlgorithm.ShortName} · {SimilarityThresholdPercent}%"
         : "Exact · 100%";
 
     public string SourcesSummaryText
@@ -583,7 +602,7 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (DuplicateGroups.Count > 0)
         {
-            ApplyRecommendationToAllGroups(value.Strategy);
+            ApplyRecommendationToAllGroups(value.Strategy, includeContentBased: false);
         }
 
         ScheduleSettingsSave();
@@ -733,19 +752,19 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     [RelayCommand]
-    private void SetPresetThreshold(string? presetValue)
+    private void SetPresetThreshold(ThresholdPreset? preset)
     {
-        if (!IsThresholdEnabled || !int.TryParse(presetValue, out int parsed))
+        if (!IsThresholdEnabled || preset is null)
         {
             return;
         }
 
-        SimilarityThreshold = Math.Clamp(parsed, 75, 100);
+        SimilarityThreshold = preset.Percent;
 
         // 再次点击已选中的预设时 ToggleButton 会自行取消勾选，需强制回刷选中状态
-        OnPropertyChanged(nameof(IsPreset97));
-        OnPropertyChanged(nameof(IsPreset92));
-        OnPropertyChanged(nameof(IsPreset85));
+        OnPropertyChanged(nameof(IsStrictPreset));
+        OnPropertyChanged(nameof(IsNormalPreset));
+        OnPropertyChanged(nameof(IsLoosePreset));
     }
 
     private bool CanRunScan() => IsIdle && Sources.Count > 0;
@@ -774,6 +793,7 @@ public sealed partial class MainViewModel : ObservableObject
             SimilarityThresholdPercent: SimilarityThresholdPercent,
             IncludeSubdirectories: IncludeSubdirectories,
             AspectRatioGuard: AspectRatioGuard,
+            CaptureTimeGuard: CaptureTimeGuard,
             KeepStrategy: SelectedKeepStrategy.Strategy,
             UseHashCache: IsHashCacheEnabled);
 
@@ -886,7 +906,7 @@ public sealed partial class MainViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanModifyResultSelection))]
     private void ReapplyRecommendation()
     {
-        ApplyRecommendationToAllGroups(SelectedKeepStrategy.Strategy);
+        ApplyRecommendationToAllGroups(SelectedKeepStrategy.Strategy, includeContentBased: true);
         StatusMessage = $"已按「{SelectedKeepStrategy.Name}」重新勾选推荐保留图片";
     }
 
@@ -902,11 +922,12 @@ public sealed partial class MainViewModel : ObservableObject
         StatusMessage = "已将所有重复组设为全部保留";
     }
 
-    private void ApplyRecommendationToAllGroups(KeepSelectionStrategy strategy)
+    // 切换保留策略时，内容相似的组只更新推荐标记，不改动用户的勾选
+    private void ApplyRecommendationToAllGroups(KeepSelectionStrategy strategy, bool includeContentBased)
     {
         foreach (DuplicateGroupViewModel group in DuplicateGroups)
         {
-            group.ApplyKeepStrategy(strategy, notifyGlobal: false);
+            group.ApplyKeepStrategy(strategy, updateKeep: includeContentBased || !group.IsContentBased, notifyGlobal: false);
         }
 
         UpdateTotals();

@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Globalization;
 using System.IO;
 using System.Threading;
 using Avalonia.Media.Imaging;
@@ -8,6 +9,8 @@ using Microsoft.Win32.SafeHandles;
 using TwinPix.Models;
 
 namespace TwinPix.Services;
+
+public readonly record struct DecodedImageInfo(int Width, int Height, string FormatName);
 
 /// <summary>
 /// 封装 Magick.NET 的全格式解码、元数据读取、灰度下采样与 Avalonia 位图转换服务。
@@ -65,67 +68,18 @@ public static class MagickImageService
     public static unsafe bool TryComputeImageHash(
         string filePath,
         HashAlgorithmKind algorithm,
-        out int originalWidth,
-        out int originalHeight,
-        out string formatName,
+        out DecodedImageInfo info,
         out ulong perceptualHash)
     {
-        EnsureInitialized();
-        originalWidth = 0;
-        originalHeight = 0;
-        formatName = string.Empty;
+        info = default;
         perceptualHash = 0UL;
-        byte[]? buffer = null;
 
         try
         {
-            // ImageMagick 按路径打开文件时存在进程级串行区，会让多数线程空等；改为自行读入内存后再解码
-            buffer = TryReadToPooledBuffer(filePath, out int fileLength);
-            ReadOnlySpan<byte> fileData = buffer.AsSpan(0, fileLength);
-
-            // 先读取文件头获取未缩放的真实宽高和格式
-            var headerInfo = buffer is null ? new MagickImageInfo(filePath) : new MagickImageInfo(fileData);
-            (originalWidth, originalHeight) = NormalizeOrientedDimensions(
-                (int)headerInfo.Width,
-                (int)headerInfo.Height,
-                headerInfo.Orientation);
-            formatName = FormatCode(headerInfo.Format, filePath);
-
-            if (originalWidth <= 0 || originalHeight <= 0)
+            using MagickImage? image = DecodeForAnalysis(filePath, out info);
+            if (image is null)
             {
                 return false;
-            }
-
-            if (algorithm == HashAlgorithmKind.Exact)
-            {
-                return true;
-            }
-
-            var readSettings = new MagickReadSettings
-            {
-                FrameIndex = 0,
-                FrameCount = 1
-            };
-
-            // 对超大 JPEG 启用 libjpeg-turbo 的 AVX2 IDCT 块级解码期降采样（提速 5~10 倍、大幅降低瞬时内存）
-            if (headerInfo.Format is MagickFormat.Jpeg or MagickFormat.Jpg or MagickFormat.Pjpeg
-                && (headerInfo.Width > 512 || headerInfo.Height > 512))
-            {
-                readSettings.SetDefine(MagickFormat.Jpeg, "size", "256x256");
-            }
-
-            using var image = buffer is null
-                ? new MagickImage(filePath, readSettings)
-                : new MagickImage(fileData, readSettings);
-
-            // 按 EXIF 旋转标记自动摆正，保证带旋转信息的手机原片与导出图一致
-            image.AutoOrient();
-
-            // 将透明通道统一合成到纯白底色，避免透明区域未定义 RGB 噪点干扰哈希并兼容 PNG<->JPG 比对
-            if (image.HasAlpha)
-            {
-                image.BackgroundColor = MagickColors.White;
-                image.Alpha(AlphaAction.Remove);
             }
 
             (uint targetWidth, uint targetHeight) = algorithm switch
@@ -176,6 +130,139 @@ public static class MagickImageService
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>
+    /// 解码并写入 <see cref="ImageEmbedder"/> 所需的输入：按通道排列、以 ImageNet 均值与方差标准化的 RGB 像素。
+    /// </summary>
+    public static unsafe bool TryReadEmbedderInput(
+        string filePath,
+        Span<float> destination,
+        out DecodedImageInfo info,
+        out DateTime? captureTime)
+    {
+        info = default;
+        captureTime = null;
+
+        try
+        {
+            using MagickImage? image = DecodeForAnalysis(filePath, out info);
+            if (image is null)
+            {
+                return false;
+            }
+
+            captureTime = ParseCaptureTime(image.GetAttribute("exif:DateTimeOriginal"));
+
+            const uint Size = ImageEmbedder.InputSize;
+            image.FilterType = FilterType.Triangle;
+            image.Resize(new MagickGeometry(Size, Size) { IgnoreAspectRatio = true });
+            if (image.ColorSpace != ColorSpace.sRGB)
+            {
+                image.ColorSpace = ColorSpace.sRGB;
+            }
+
+            using IUnsafePixelCollection<byte> pixels = image.GetPixelsUnsafe();
+            byte* src = (byte*)pixels.GetAreaPointer(0, 0, Size, Size);
+            int channels = (int)pixels.Channels;
+            int pixelCount = (int)(Size * Size);
+            ReadOnlySpan<float> mean = [0.485f, 0.456f, 0.406f];
+            ReadOnlySpan<float> deviation = [0.229f, 0.224f, 0.225f];
+
+            for (int channel = 0; channel < 3; channel++)
+            {
+                // 单通道灰度图的三个颜色分量相同
+                int offset = channels >= 3 ? channel : 0;
+                float scale = 1.0f / (255.0f * deviation[channel]);
+                float bias = mean[channel] / deviation[channel];
+                Span<float> plane = destination.Slice(channel * pixelCount, pixelCount);
+                for (int i = 0; i < pixelCount; i++)
+                {
+                    plane[i] = (src[(i * channels) + offset] * scale) - bias;
+                }
+            }
+
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static DateTime? ParseCaptureTime(string? exifValue)
+        => DateTime.TryParseExact(
+            exifValue?.Trim('\0', ' '),
+            "yyyy:MM:dd HH:mm:ss",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.None,
+            out DateTime time)
+            ? time
+            : null;
+
+    /// <summary>
+    /// 解码为方向正确且不透明的缩小图像，并返回原始分辨率与格式；文件头无效时返回 null。
+    /// </summary>
+    private static MagickImage? DecodeForAnalysis(string filePath, out DecodedImageInfo info)
+    {
+        EnsureInitialized();
+        info = default;
+        byte[]? buffer = null;
+        MagickImage? image = null;
+
+        try
+        {
+            // ImageMagick 按路径打开文件时存在进程级串行区，会让多数线程空等；改为自行读入内存后再解码
+            buffer = TryReadToPooledBuffer(filePath, out int fileLength);
+            ReadOnlySpan<byte> fileData = buffer.AsSpan(0, fileLength);
+
+            // 先读取文件头获取未缩放的真实宽高和格式
+            var headerInfo = buffer is null ? new MagickImageInfo(filePath) : new MagickImageInfo(fileData);
+            (int width, int height) = NormalizeOrientedDimensions(
+                (int)headerInfo.Width,
+                (int)headerInfo.Height,
+                headerInfo.Orientation);
+            info = new DecodedImageInfo(width, height, FormatCode(headerInfo.Format, filePath));
+
+            if (width <= 0 || height <= 0)
+            {
+                return null;
+            }
+
+            var readSettings = new MagickReadSettings
+            {
+                FrameIndex = 0,
+                FrameCount = 1
+            };
+
+            // 对超大 JPEG 启用 libjpeg-turbo 的 AVX2 IDCT 块级解码期降采样（提速 5~10 倍、大幅降低瞬时内存）
+            if (headerInfo.Format is MagickFormat.Jpeg or MagickFormat.Jpg or MagickFormat.Pjpeg
+                && (headerInfo.Width > 512 || headerInfo.Height > 512))
+            {
+                readSettings.SetDefine(MagickFormat.Jpeg, "size", "256x256");
+            }
+
+            image = buffer is null
+                ? new MagickImage(filePath, readSettings)
+                : new MagickImage(fileData, readSettings);
+
+            // 按 EXIF 旋转标记自动摆正，保证带旋转信息的手机原片与导出图一致
+            image.AutoOrient();
+
+            // 将透明通道统一合成到纯白底色，避免透明区域未定义 RGB 噪点干扰哈希并兼容 PNG<->JPG 比对
+            if (image.HasAlpha)
+            {
+                image.BackgroundColor = MagickColors.White;
+                image.Alpha(AlphaAction.Remove);
+            }
+
+            return image;
+        }
+        catch
+        {
+            image?.Dispose();
+            throw;
         }
         finally
         {

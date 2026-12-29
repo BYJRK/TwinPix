@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -18,6 +19,9 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
 {
     // 多线程解码时，每张图片的固定开销（打开文件、解析文件头等）实测约等于多处理 2 MB 数据
     private const long DecodeOverheadBytes = 2 * 1024 * 1024;
+
+    // 内容识别时模型推理占主要耗时，且与图片大小无关
+    private const long EmbeddingOverheadBytes = 16 * 1024 * 1024;
 
     private readonly record struct CandidateFile(
         string FullPath,
@@ -161,7 +165,7 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
             }
 
             List<ScannedImageRecord> records = bucket
-                .Select(entry => CreateRecord(entry.File, sharedWidth, sharedHeight, sharedFormat, entry.ExactHash, entry.ExactHash))
+                .Select(entry => CreateRecord(entry.File, sharedWidth, sharedHeight, sharedFormat, entry.ExactHash, new ImageFeature(entry.ExactHash)))
                 .ToList();
 
             records.Sort((a, b) => KeepRecommendationHelper.CompareKeepPriority(a, b, options.KeepStrategy));
@@ -172,7 +176,6 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
                 matchItems.Add(new DuplicateMatchItem(
                     Image: records[i],
                     IsAnchor: i == 0,
-                    HammingDistance: 0,
                     SimilarityPercent: 100.0,
                     RecommendedKeep: i == 0));
             }
@@ -253,9 +256,9 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
 
             foreach (var exactBucket in exactHashed.GroupBy(x => (x.File.SizeBytes, x.Hash)))
             {
-                // 内容相同的副本中只要有一份已缓存感知哈希，就以它为代表，整组都无需解码
+                // 内容相同的副本中只要有一份已缓存特征，就以它为代表，整组都无需解码
                 List<(CandidateFile File, ulong Hash)> list = exactBucket
-                    .OrderByDescending(x => HasPerceptualHash(x.File))
+                    .OrderByDescending(x => HasFeature(x.File))
                     .ToList();
                 CandidateFile rep = list[0].File;
                 List<CandidateFile>? extras = list.Count > 1
@@ -271,15 +274,15 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
             }
         }
 
-        // 第二阶段：多线程并行解码代表图像并计算 SIMD 64-bit 感知哈希
+        // 第二阶段：多线程并行解码代表图像并计算 SIMD 64-bit 感知哈希或内容特征
         var scannedRecords = new ConcurrentBag<ScannedImageRecord>();
         var filesToDecode = new List<(CandidateFile Rep, List<CandidateFile>? Duplicates, ulong ExactHash)>(uniqueSizeFiles.Count);
 
         foreach (var workItem in uniqueSizeFiles)
         {
-            if (cached.TryGetValue(workItem.Rep.FullPath, out CachedImage entry) && entry.PerceptualHash is { } hash)
+            if (cached.TryGetValue(workItem.Rep.FullPath, out CachedImage entry) && entry.Feature is { } feature)
             {
-                AddRecords(workItem, entry.Width, entry.Height, entry.FormatName, hash);
+                AddRecords(workItem, new DecodedImageInfo(entry.Width, entry.Height, entry.FormatName), feature);
             }
             else
             {
@@ -292,9 +295,16 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
         int totalToDecode = filesToDecode.Count;
         long lastReportTicks = 0;
         long processedWork = 0;
+        bool isContentScan = options.Algorithm == HashAlgorithmKind.DinoV2;
+        long overheadBytes = isContentScan ? EmbeddingOverheadBytes : DecodeOverheadBytes;
         long totalWork = filesToDecode.Sum(f => EstimateDecodeWork(f.Rep.SizeBytes));
+        string decodeStage = isContentScan ? "正在识别图片内容…" : "正在并行解码图片与计算感知哈希…";
 
-        progress?.Report(new ScanProgressReport("正在并行解码图片与计算感知哈希…", 0, totalToDecode, failed, CachedFiles: cachedCount));
+        progress?.Report(new ScanProgressReport(decodeStage, 0, totalToDecode, failed, CachedFiles: cachedCount));
+
+        using ImageEmbedder? embedder = isContentScan && totalToDecode > 0
+            ? await Task.Run(() => new ImageEmbedder(), cancellationToken).ConfigureAwait(false)
+            : null;
 
         await Parallel.ForEachAsync(
             filesToDecode,
@@ -307,15 +317,9 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
             {
                 ct.ThrowIfCancellationRequested();
 
-                if (MagickImageService.TryComputeImageHash(
-                    workItem.Rep.FullPath,
-                    options.Algorithm,
-                    out int width,
-                    out int height,
-                    out string formatName,
-                    out ulong pHash))
+                if (TryComputeFeature(workItem.Rep.FullPath, options.Algorithm, embedder, out DecodedImageInfo info, out ImageFeature feature))
                 {
-                    AddRecords(workItem, width, height, formatName, pHash);
+                    AddRecords(workItem, info, feature);
                 }
                 else
                 {
@@ -328,7 +332,7 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
                 ReportProgressThrottled(
                     progress,
                     ref lastReportTicks,
-                    "正在并行解码图片与计算感知哈希…",
+                    decodeStage,
                     current,
                     totalToDecode,
                     Volatile.Read(ref failed),
@@ -338,25 +342,26 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
                 return ValueTask.CompletedTask;
             }).ConfigureAwait(false);
 
-        // 第三阶段：SIMD (AVX2 VPXOR + POPCNT) 两两比对，再按相似程度由高到低合并分组
+        // 第三阶段：SIMD 两两比对，再按相似程度由高到低合并分组
         progress?.Report(new ScanProgressReport("正在执行 SIMD 特征比对与重复分组…", totalToDecode, totalToDecode, failed, 1.0, cachedCount));
 
         List<DuplicateGroupResult> groups = await Task.Run(
-            () => ClusterPerceptualMatches(scannedRecords.ToList(), options, cancellationToken),
+            () => SimilarityGrouper.Group(scannedRecords.ToList(), options, cancellationToken),
             cancellationToken).ConfigureAwait(false);
 
         stopwatch.Stop();
         return new ScanSummaryResult(groups, candidates.Count, exactSkippedDecodes, cachedCount, failed, stopwatch.Elapsed);
 
-        bool HasPerceptualHash(CandidateFile file)
-            => cached.TryGetValue(file.FullPath, out CachedImage entry) && entry.PerceptualHash is not null;
+        bool HasFeature(CandidateFile file)
+            => cached.TryGetValue(file.FullPath, out CachedImage entry) && entry.Feature is not null;
+
+        // 进度按预估工作量而非张数推进，避免大图集中在后半段时进度条越走越慢
+        long EstimateDecodeWork(long sizeBytes) => sizeBytes + overheadBytes;
 
         void AddRecords(
             (CandidateFile Rep, List<CandidateFile>? Duplicates, ulong ExactHash) workItem,
-            int width,
-            int height,
-            string formatName,
-            ulong hash)
+            DecodedImageInfo info,
+            ImageFeature feature)
         {
             AddRecord(workItem.Rep);
             foreach (CandidateFile dup in workItem.Duplicates ?? [])
@@ -366,10 +371,10 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
 
             void AddRecord(CandidateFile file)
             {
-                scannedRecords.Add(CreateRecord(file, width, height, formatName, workItem.ExactHash, hash));
-                if (cache is not null && !HasPerceptualHash(file))
+                scannedRecords.Add(CreateRecord(file, info.Width, info.Height, info.FormatName, workItem.ExactHash, feature));
+                if (cache is not null && !HasFeature(file))
                 {
-                    cache.StorePerceptual(file.FullPath, file.SizeBytes, file.LastWriteUtc, width, height, formatName, hash);
+                    cache.StorePerceptual(file.FullPath, file.SizeBytes, file.LastWriteUtc, info.Width, info.Height, info.FormatName, feature);
                 }
             }
         }
@@ -414,162 +419,41 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
         return remaining;
     }
 
-    // 进度按预估工作量而非张数推进，避免大图集中在后半段时进度条越走越慢
-    private static long EstimateDecodeWork(long sizeBytes) => sizeBytes + DecodeOverheadBytes;
-
-    /// <summary>
-    /// 从最相似的一对开始逐步合并，并限制组内任意两张图片的差异，避免相似图片被不够接近的组抢先归入。
-    /// 分组结果与保留策略无关，保留策略仅决定组内的排序与推荐项。
-    /// </summary>
-    private static List<DuplicateGroupResult> ClusterPerceptualMatches(
-        List<ScannedImageRecord> records,
-        ScanOptions options,
-        CancellationToken cancellationToken)
+    private static bool TryComputeFeature(
+        string filePath,
+        HashAlgorithmKind algorithm,
+        ImageEmbedder? embedder,
+        out DecodedImageInfo info,
+        out ImageFeature feature)
     {
-        // 哈希与宽高比都相同的图片必然同组，先折叠为一个节点，避免大量相同图片产生平方级的配对
-        List<ScannedImageRecord>[] nodes = records
-            .GroupBy(r => (r.PerceptualHash, r.AspectRatio))
-            .OrderBy(g => g.Key.PerceptualHash)
-            .ThenBy(g => g.Key.AspectRatio)
-            .Select(g => g.ToList())
-            .ToArray();
-
-        int maxDistance = SimdImageHasher.ThresholdPercentToMaxDistance(options.SimilarityThresholdPercent);
-        List<(int Left, int Right)>[] pairsByDistance = FindSimilarPairs(nodes, maxDistance, options, cancellationToken);
-
-        // 组内差异允许略高于阈值：过严会漏掉与部分成员相似的图片，不加限制则会把不相干的图片逐级串联到一起
-        int maxGroupDistance = maxDistance * 5 / 4;
-        int[] clusterOf = Enumerable.Range(0, nodes.Length).ToArray();
-        List<int>[] clusters = clusterOf.Select(i => new List<int> { i }).ToArray();
-
-        foreach (List<(int Left, int Right)> pairs in pairsByDistance)
+        feature = default;
+        if (embedder is null)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            foreach ((int left, int right) in pairs)
+            if (!MagickImageService.TryComputeImageHash(filePath, algorithm, out info, out ulong hash))
             {
-                List<int> target = clusters[clusterOf[left]];
-                List<int> source = clusters[clusterOf[right]];
-                if (ReferenceEquals(target, source) || !CanMerge(target, source))
-                {
-                    continue;
-                }
-
-                int targetId = clusterOf[left];
-                foreach (int node in source)
-                {
-                    clusterOf[node] = targetId;
-                }
-
-                target.AddRange(source);
-                source.Clear();
-            }
-        }
-
-        Comparison<ScannedImageRecord> byKeepPriority = (a, b) => KeepRecommendationHelper.CompareKeepPriority(a, b, options.KeepStrategy);
-        var groups = new List<List<ScannedImageRecord>>();
-        foreach (List<int> cluster in clusters)
-        {
-            List<ScannedImageRecord> images = cluster.SelectMany(node => nodes[node]).ToList();
-            if (images.Count >= 2)
-            {
-                images.Sort(byKeepPriority);
-                groups.Add(images);
-            }
-        }
-
-        groups.Sort((a, b) => byKeepPriority(a[0], b[0]));
-        return groups.Select((images, index) => CreatePerceptualGroup(index + 1, images)).ToList();
-
-        bool CanMerge(List<int> first, List<int> second)
-        {
-            foreach (int a in first)
-            {
-                foreach (int b in second)
-                {
-                    if (SimdImageHasher.HammingDistance(nodes[a][0].PerceptualHash, nodes[b][0].PerceptualHash) > maxGroupDistance
-                        || (options.AspectRatioGuard && !IsAspectRatioCompatible(nodes[a][0], nodes[b][0], options.MaxAspectRatioRelativeDiff)))
-                    {
-                        return false;
-                    }
-                }
+                return false;
             }
 
-            return true;
-        }
-    }
-
-    /// <summary>
-    /// 找出所有达到阈值的节点对，按汉明距离分桶返回。
-    /// </summary>
-    private static List<(int Left, int Right)>[] FindSimilarPairs(
-        List<ScannedImageRecord>[] nodes,
-        int maxDistance,
-        ScanOptions options,
-        CancellationToken cancellationToken)
-    {
-        var pairsByDistance = new List<(int Left, int Right)>[maxDistance + 1];
-        for (int d = 0; d <= maxDistance; d++)
-        {
-            pairsByDistance[d] = [];
-        }
-
-        ulong[] hashes = nodes.Select(n => n[0].PerceptualHash).ToArray();
-        int[] matches = new int[nodes.Length];
-
-        for (int i = 0; i < nodes.Length - 1; i++)
-        {
-            if ((i & 255) == 0)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-            }
-
-            SimdImageHasher.FindMatchesWithinDistance(hashes[i], hashes, i + 1, maxDistance, matches, out int matchCount);
-            foreach (int j in matches.AsSpan(0, matchCount))
-            {
-                if (!options.AspectRatioGuard || IsAspectRatioCompatible(nodes[i][0], nodes[j][0], options.MaxAspectRatioRelativeDiff))
-                {
-                    pairsByDistance[SimdImageHasher.HammingDistance(hashes[i], hashes[j])].Add((i, j));
-                }
-            }
-        }
-
-        return pairsByDistance;
-    }
-
-    private static DuplicateGroupResult CreatePerceptualGroup(int groupIndex, List<ScannedImageRecord> images)
-    {
-        ScannedImageRecord anchor = images[0];
-        List<DuplicateMatchItem> items = images
-            .Select((image, index) =>
-            {
-                int distance = SimdImageHasher.HammingDistance(anchor.PerceptualHash, image.PerceptualHash);
-                return new DuplicateMatchItem(
-                    Image: image,
-                    IsAnchor: index == 0,
-                    HammingDistance: distance,
-                    SimilarityPercent: SimdImageHasher.DistanceToSimilarityPercent(distance),
-                    RecommendedKeep: index == 0);
-            })
-            .ToList();
-
-        return new DuplicateGroupResult(groupIndex, items);
-    }
-
-    private static bool IsAspectRatioCompatible(
-        ScannedImageRecord a,
-        ScannedImageRecord b,
-        double maxRelativeDiff)
-    {
-        double ratioA = a.AspectRatio;
-        double ratioB = b.AspectRatio;
-        double maxRatio = Math.Max(ratioA, ratioB);
-        if (maxRatio <= 0.0)
-        {
+            feature = new ImageFeature(hash);
             return true;
         }
 
-        return Math.Abs(ratioA - ratioB) / maxRatio <= maxRelativeDiff;
+        float[] input = ArrayPool<float>.Shared.Rent(ImageEmbedder.InputLength);
+        try
+        {
+            Memory<float> pixels = input.AsMemory(0, ImageEmbedder.InputLength);
+            if (!MagickImageService.TryReadEmbedderInput(filePath, pixels.Span, out info, out DateTime? captureTime))
+            {
+                return false;
+            }
+
+            feature = new ImageFeature(0UL, embedder.Compute(pixels), captureTime);
+            return true;
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(input);
+        }
     }
 
     private static ScannedImageRecord CreateRecord(
@@ -578,7 +462,7 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
         int height,
         string formatName,
         ulong exactHash,
-        ulong perceptualHash)
+        ImageFeature feature)
     {
         return new ScannedImageRecord(
             FilePath: file.FullPath,
@@ -590,7 +474,9 @@ public sealed class DuplicateScannerService(HashCacheService hashCache)
             Width: width,
             Height: height,
             ExactFileHash: exactHash,
-            PerceptualHash: perceptualHash);
+            PerceptualHash: feature.Hash,
+            Embedding: feature.Embedding,
+            CaptureTime: feature.CaptureTime);
     }
 
     private static List<CandidateFile> EnumerateCandidateFiles(

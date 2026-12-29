@@ -400,30 +400,30 @@
                                        ToolTip.Tip="{Binding ThresholdDisplayText}" />
 
                             <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                <ToggleButton Content="97%"
-                                              IsChecked="{Binding IsPreset97, Mode=OneWay}"
+                                <ToggleButton Content="{Binding SelectedAlgorithm.StrictPreset.Percent, StringFormat='{}{0}%'}"
+                                              IsChecked="{Binding IsStrictPreset, Mode=OneWay}"
                                               Command="{Binding SetPresetThresholdCommand}"
-                                              CommandParameter="97"
+                                              CommandParameter="{Binding SelectedAlgorithm.StrictPreset}"
                                               IsEnabled="{Binding IsThresholdEnabled}"
                                               Padding="8,4"
                                               FontSize="11.5"
-                                              ToolTip.Tip="严格：仅匹配转码、去元数据或重命名的同源图片" />
-                                <ToggleButton Content="92%"
-                                              IsChecked="{Binding IsPreset92, Mode=OneWay}"
+                                              ToolTip.Tip="{Binding SelectedAlgorithm.StrictPreset.Description}" />
+                                <ToggleButton Content="{Binding SelectedAlgorithm.NormalPreset.Percent, StringFormat='{}{0}%'}"
+                                              IsChecked="{Binding IsNormalPreset, Mode=OneWay}"
                                               Command="{Binding SetPresetThresholdCommand}"
-                                              CommandParameter="92"
+                                              CommandParameter="{Binding SelectedAlgorithm.NormalPreset}"
                                               IsEnabled="{Binding IsThresholdEnabled}"
                                               Padding="8,4"
                                               FontSize="11.5"
-                                              ToolTip.Tip="推荐：兼顾跨格式转换、缩放与压缩" />
-                                <ToggleButton Content="85%"
-                                              IsChecked="{Binding IsPreset85, Mode=OneWay}"
+                                              ToolTip.Tip="{Binding SelectedAlgorithm.NormalPreset.Description}" />
+                                <ToggleButton Content="{Binding SelectedAlgorithm.LoosePreset.Percent, StringFormat='{}{0}%'}"
+                                              IsChecked="{Binding IsLoosePreset, Mode=OneWay}"
                                               Command="{Binding SetPresetThresholdCommand}"
-                                              CommandParameter="85"
+                                              CommandParameter="{Binding SelectedAlgorithm.LoosePreset}"
                                               IsEnabled="{Binding IsThresholdEnabled}"
                                               Padding="8,4"
                                               FontSize="11.5"
-                                              ToolTip.Tip="宽松：可检出连拍、轻度裁剪或小水印" />
+                                              ToolTip.Tip="{Binding SelectedAlgorithm.LoosePreset.Description}" />
                             </StackPanel>
                         </StackPanel>
 
@@ -469,8 +469,16 @@
                             <CheckBox Content="宽高比保护"
                                       IsChecked="{Binding AspectRatioGuard}"
                                       IsEnabled="{Binding IsThresholdEnabled}"
+                                      IsVisible="{Binding !SelectedAlgorithm.IsContentBased}"
                                       VerticalAlignment="Center"
                                       ToolTip.Tip="避免横图与竖图被误判为重复" />
+
+                            <CheckBox Content="拍摄时间相近"
+                                      IsChecked="{Binding CaptureTimeGuard}"
+                                      IsEnabled="{Binding IsIdle}"
+                                      IsVisible="{Binding SelectedAlgorithm.IsContentBased}"
+                                      VerticalAlignment="Center"
+                                      ToolTip.Tip="拍摄时间相差超过 1 小时的照片不归为一组，没有拍摄时间的不受限制" />
 
                             <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                 <CheckBox Content="缓存哈希"
