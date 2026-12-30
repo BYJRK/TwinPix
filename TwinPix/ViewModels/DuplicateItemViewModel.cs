@@ -13,6 +13,7 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
 {
     private readonly Action<DuplicateItemViewModel> _onKeepChanged;
     private readonly Action<DuplicateItemViewModel> _onInspectRequested;
+    private readonly Action<DuplicateItemViewModel> _onDeleteRequested;
     private int _thumbnailUsers;
     private uint _requestedThumbnailSize;
     private CancellationTokenSource? _thumbnailCts;
@@ -22,7 +23,8 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
         DuplicateMatchItem match,
         DuplicateGroupViewModel parentGroup,
         Action<DuplicateItemViewModel> onKeepChanged,
-        Action<DuplicateItemViewModel> onInspectRequested)
+        Action<DuplicateItemViewModel> onInspectRequested,
+        Action<DuplicateItemViewModel> onDeleteRequested)
     {
         Record = match.Image;
         ParentGroup = parentGroup;
@@ -30,6 +32,7 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
         SimilarityPercent = match.SimilarityPercent;
         _onKeepChanged = onKeepChanged;
         _onInspectRequested = onInspectRequested;
+        _onDeleteRequested = onDeleteRequested;
 
         _suppressKeepNotification = true;
         IsRecommended = match.RecommendedKeep;
@@ -198,6 +201,9 @@ public sealed partial class DuplicateItemViewModel : ObservableObject
 
     [RelayCommand]
     private void InspectPreview() => _onInspectRequested(this);
+
+    [RelayCommand]
+    private void DeleteItem() => _onDeleteRequested(this);
 
     [RelayCommand]
     private void RevealInExplorer() => RecycleBinService.RevealInFileExplorer(Record.FilePath);

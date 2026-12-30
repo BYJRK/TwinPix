@@ -831,6 +831,7 @@ public sealed partial class MainViewModel : ObservableObject
                     group,
                     UpdateTotals,
                     OpenComparisonPreview,
+                    HandleDeleteSingleItemRequested,
                     HandleDeleteSingleGroupRequested,
                     HandleIgnoreGroupRequested));
             }
@@ -1149,6 +1150,135 @@ public sealed partial class MainViewModel : ObservableObject
         ConfirmRecycleCommand.NotifyCanExecuteChanged();
     }
 
+    private async void HandleDeleteSingleItemRequested(DuplicateItemViewModel item)
+    {
+        if (!IsIdle)
+        {
+            return;
+        }
+
+        DuplicateGroupViewModel group = item.ParentGroup;
+        int itemIndex = group.Items.IndexOf(item);
+        if (itemIndex < 0)
+        {
+            return;
+        }
+
+        await ExecuteRecycleSingleItemAsync(group, item, itemIndex);
+    }
+
+    private async Task ExecuteRecycleSingleItemAsync(
+        DuplicateGroupViewModel group,
+        DuplicateItemViewModel item,
+        int itemIndex)
+    {
+        IsRecycling = true;
+        StatusMessage = $"正在将「{item.FileName}」移至系统回收站…";
+
+        try
+        {
+            RecycleOperationResult result = await RecycleBinService.MoveToRecycleBinAsync(
+                [(item.FilePath, item.Record.FileSizeBytes)]);
+
+            if (result.SucceededPaths.Count == 0)
+            {
+                string error = result.FailedPaths.Count > 0 ? result.FailedPaths[0].Error : "未知错误";
+                if (IsPreviewingGroup(group))
+                {
+                    ClosePreview();
+                }
+
+                StatusMessage = $"移入回收站失败（{item.FileName}）：{error}";
+                return;
+            }
+
+            ThumbnailLoader.RemoveFromCache([item.FilePath]);
+
+            bool isPreviewingThisGroup = IsPreviewingGroup(group);
+            bool wasPreviewLeft = ReferenceEquals(PreviewLeftItem, item);
+            bool wasPreviewRight = ReferenceEquals(PreviewRightItem, item);
+            bool wasRecommended = item.IsRecommended;
+            int groupIndex = DuplicateGroups.IndexOf(group);
+
+            group.Items.Remove(item);
+
+            bool groupRemoved = false;
+            if (group.Items.Count < 2)
+            {
+                DuplicateGroups.Remove(group);
+                groupRemoved = true;
+            }
+            else if (wasRecommended)
+            {
+                group.ApplyKeepStrategy(SelectedKeepStrategy.Strategy, updateKeep: false, notifyGlobal: false);
+            }
+            else
+            {
+                group.NotifyItemsMutated();
+            }
+
+            UpdateTotals();
+
+            if (isPreviewingThisGroup)
+            {
+                if (groupRemoved)
+                {
+                    _ = ShowPreviewGroupAsync(groupIndex);
+                }
+                else
+                {
+                    UpdatePreviewAfterSingleItemRemoved(group, itemIndex, wasPreviewLeft, wasPreviewRight);
+                }
+            }
+
+            if (DuplicateGroups.Count == 0)
+            {
+                EmptyStateTitle = "重复图片清理完成";
+                EmptyStateSubtitle = $"已将重复图片移至系统回收站（本次释放 {ImageFormatCatalog.FormatFileSize(result.ReclaimedBytes)} 空间）";
+            }
+
+            StatusMessage = $"已将「{item.FileName}」移至回收站（释放 {ImageFormatCatalog.FormatFileSize(result.ReclaimedBytes)}）";
+        }
+        finally
+        {
+            IsRecycling = false;
+        }
+    }
+
+    private void UpdatePreviewAfterSingleItemRemoved(
+        DuplicateGroupViewModel group,
+        int removedIndex,
+        bool wasPreviewLeft,
+        bool wasPreviewRight)
+    {
+        OnPropertyChanged(nameof(CanShiftPreview));
+
+        ObservableCollection<DuplicateItemViewModel> items = group.Items;
+        if (items.Count < 2)
+        {
+            return;
+        }
+
+        if (wasPreviewLeft)
+        {
+            DuplicateItemViewModel newLeft = PreviewRightItem is { } survivingRight && items.Contains(survivingRight)
+                ? survivingRight
+                : items[0];
+            int nextIndex = (items.IndexOf(newLeft) + 1) % items.Count;
+            _ = ShowPreviewPairAsync(newLeft, items[nextIndex]);
+        }
+        else if (wasPreviewRight && PreviewLeftItem is { } currentLeft)
+        {
+            int nextIndex = removedIndex % items.Count;
+            if (ReferenceEquals(items[nextIndex], currentLeft))
+            {
+                nextIndex = (nextIndex + 1) % items.Count;
+            }
+
+            _ = ShowPreviewPairAsync(currentLeft, items[nextIndex]);
+        }
+    }
+
     private async void HandleDeleteSingleGroupRequested(DuplicateGroupViewModel group)
     {
         if (!IsIdle || group.RecycleCount <= 0)
@@ -1256,6 +1386,7 @@ public sealed partial class MainViewModel : ObservableObject
 
             DuplicateGroupViewModel? previewedGroup = targetGroups.FirstOrDefault(IsPreviewingGroup);
             int previewedIndex = previewedGroup is null ? -1 : DuplicateGroups.IndexOf(previewedGroup);
+            var targetedGroups = new HashSet<DuplicateGroupViewModel>(targets.Select(t => t.Group));
 
             foreach (DuplicateGroupViewModel group in targetGroups.ToList())
             {
@@ -1267,8 +1398,11 @@ public sealed partial class MainViewModel : ObservableObject
                     }
                 }
 
-                // 组内剩余不足 2 张时已不再构成重复组，直接从待处理列表中移除
-                if (group.Items.Count < 2)
+                // 组内所有待删图片均已移入回收站，或剩余不足 2 张时，均视为该组已处理完毕
+                bool resolved = group.Items.Count < 2
+                    || (targetedGroups.Contains(group) && group.Items.All(i => i.IsKeep));
+
+                if (resolved)
                 {
                     DuplicateGroups.Remove(group);
                 }
@@ -1290,7 +1424,6 @@ public sealed partial class MainViewModel : ObservableObject
                 }
                 else
                 {
-                    // 保留多张时该组仍在列表中，需要跳过它
                     int nextIndex = DuplicateGroups.Contains(previewedGroup) ? previewedIndex + 1 : previewedIndex;
                     _ = ShowPreviewGroupAsync(nextIndex);
                 }

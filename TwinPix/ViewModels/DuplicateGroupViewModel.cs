@@ -18,6 +18,7 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
         DuplicateGroupResult result,
         Action onGroupStatsChanged,
         Action<DuplicateItemViewModel> onInspectRequested,
+        Action<DuplicateItemViewModel> onDeleteItemRequested,
         Action<DuplicateGroupViewModel> onDeleteGroupRequested,
         Action<DuplicateGroupViewModel> onIgnoreGroupRequested)
     {
@@ -34,7 +35,8 @@ public sealed partial class DuplicateGroupViewModel : ObservableObject
                 match,
                 this,
                 OnChildKeepChanged,
-                onInspectRequested));
+                onInspectRequested,
+                onDeleteItemRequested));
         }
     }
 

@@ -706,12 +706,18 @@
                                                                         </Grid>
                                                                     </Border>
 
-                                                                    <!-- 放在缩略图层之外，避免随“待删”状态一起淡化 -->
+                                                                    <!-- 悬停操作按钮 -->
                                                                     <StackPanel Orientation="Horizontal"
                                                                                 Spacing="4"
                                                                                 HorizontalAlignment="Right"
                                                                                 VerticalAlignment="Top"
                                                                                 Margin="4">
+                                                                        <Button Classes="thumb-zoom thumb-danger"
+                                                                                Command="{Binding DeleteItemCommand}"
+                                                                                IsEnabled="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsIdle}"
+                                                                                ToolTip.Tip="删除这张（移至回收站）">
+                                                                            <PathIcon Data="{StaticResource IconDelete}" Width="13" Height="13" />
+                                                                        </Button>
                                                                         <Button Classes="thumb-zoom"
                                                                                 Command="{Binding KeepOnlyCommand}"
                                                                                 ToolTip.Tip="只保留这张">
@@ -1056,18 +1062,32 @@
                                            FontSize="12"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                            VerticalAlignment="Center" />
-                                <Button Grid.Column="3"
-                                        Command="{Binding PreviewLeftItem.KeepOnlyCommand}"
-                                        Height="30"
-                                        Padding="9,0"
-                                        VerticalAlignment="Center"
-                                        VerticalContentAlignment="Center"
-                                        ToolTip.Tip="只保留这张 (1)">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <PathIcon Data="{StaticResource IconKeepOnly}" Width="13" Height="13" />
-                                        <TextBlock Text="只保留" FontSize="12" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
+                                <StackPanel Grid.Column="3"
+                                            Orientation="Horizontal"
+                                            Spacing="6"
+                                            VerticalAlignment="Center">
+                                    <Button Command="{Binding PreviewLeftItem.KeepOnlyCommand}"
+                                            Height="30"
+                                            Padding="9,0"
+                                            VerticalContentAlignment="Center"
+                                            ToolTip.Tip="只保留这张 (1)">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <PathIcon Data="{StaticResource IconKeepOnly}" Width="13" Height="13" />
+                                            <TextBlock Text="只保留" FontSize="12" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Classes="icon-danger"
+                                            Command="{Binding PreviewLeftItem.DeleteItemCommand}"
+                                            IsEnabled="{Binding CanActOnPreviewGroup}"
+                                            Width="30"
+                                            Height="30"
+                                            Padding="0"
+                                            HorizontalContentAlignment="Center"
+                                            VerticalContentAlignment="Center"
+                                            ToolTip.Tip="删除这张（移至回收站）">
+                                        <PathIcon Data="{StaticResource IconDelete}" Width="13" Height="13" />
+                                    </Button>
+                                </StackPanel>
                             </Grid>
                         </Border>
 
@@ -1102,23 +1122,37 @@
                                            FontSize="12"
                                            Foreground="{DynamicResource TextFillColorSecondaryBrush}"
                                            VerticalAlignment="Center" />
-                                <Button Grid.Column="3"
-                                        Command="{Binding PreviewRightItem.KeepOnlyCommand}"
-                                        Height="30"
-                                        Padding="9,0"
-                                        VerticalAlignment="Center"
-                                        VerticalContentAlignment="Center"
-                                        ToolTip.Tip="只保留这张 (2)">
-                                    <StackPanel Orientation="Horizontal" Spacing="6">
-                                        <PathIcon Data="{StaticResource IconKeepOnly}" Width="13" Height="13" />
-                                        <TextBlock Text="只保留" FontSize="12" VerticalAlignment="Center" />
-                                    </StackPanel>
-                                </Button>
+                                <StackPanel Grid.Column="3"
+                                            Orientation="Horizontal"
+                                            Spacing="6"
+                                            VerticalAlignment="Center">
+                                    <Button Command="{Binding PreviewRightItem.KeepOnlyCommand}"
+                                            Height="30"
+                                            Padding="9,0"
+                                            VerticalContentAlignment="Center"
+                                            ToolTip.Tip="只保留这张 (2)">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <PathIcon Data="{StaticResource IconKeepOnly}" Width="13" Height="13" />
+                                            <TextBlock Text="只保留" FontSize="12" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Classes="icon-danger"
+                                            Command="{Binding PreviewRightItem.DeleteItemCommand}"
+                                            IsEnabled="{Binding CanActOnPreviewGroup}"
+                                            Width="30"
+                                            Height="30"
+                                            Padding="0"
+                                            HorizontalContentAlignment="Center"
+                                            VerticalContentAlignment="Center"
+                                            ToolTip.Tip="删除这张（移至回收站）">
+                                        <PathIcon Data="{StaticResource IconDelete}" Width="13" Height="13" />
+                                    </Button>
+                                </StackPanel>
                             </Grid>
                         </Border>
                     </Grid>
 
-                    <!-- 同组全部图片：单击与左图对比 -->
+                    <!-- 同组全部图片：单击与左图对比，右下角可直接勾选保留状态 -->
                     <ItemsControl x:Name="Filmstrip"
                                   Grid.Row="3"
                                   HorizontalAlignment="Center"
@@ -1142,9 +1176,8 @@
                                 <Border Classes="film-item"
                                         Classes.left="{Binding IsPreviewLeft}"
                                         Classes.right="{Binding IsPreviewRight}"
-                                        Classes.recycle="{Binding IsMarkedForRecycle}"
-                                        Width="104"
-                                        Height="72"
+                                        Width="108"
+                                        Height="74"
                                         Margin="3,0"
                                         Cursor="Hand"
                                         ToolTip.Tip="{Binding FileName}"
@@ -1156,19 +1189,40 @@
                                         <Border CornerRadius="4" ClipToBounds="True">
                                             <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" />
                                         </Border>
-                                        <Border HorizontalAlignment="Right"
-                                                VerticalAlignment="Bottom"
+                                        <Border HorizontalAlignment="Left"
+                                                VerticalAlignment="Top"
                                                 Margin="4"
-                                                Width="18"
-                                                Height="18"
-                                                CornerRadius="9"
-                                                Background="{DynamicResource SystemFillColorSuccessBrush}"
-                                                IsVisible="{Binding IsKeep}">
-                                            <PathIcon Data="{StaticResource IconCheckmark}"
-                                                      Width="10"
-                                                      Height="10"
-                                                      Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                                                CornerRadius="3"
+                                                Padding="5,1"
+                                                Background="#CC000000"
+                                                IsVisible="{Binding IsPreviewLeft}">
+                                            <TextBlock Text="左"
+                                                       FontSize="10"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="White" />
                                         </Border>
+                                        <Border HorizontalAlignment="Left"
+                                                VerticalAlignment="Top"
+                                                Margin="4"
+                                                CornerRadius="3"
+                                                Padding="5,1"
+                                                Background="{DynamicResource AccentFillColorDefaultBrush}"
+                                                IsVisible="{Binding IsPreviewRight}">
+                                            <TextBlock Text="右"
+                                                       FontSize="10"
+                                                       FontWeight="SemiBold"
+                                                       Foreground="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+                                        </Border>
+                                        <ToggleButton Classes="film-keep"
+                                                      HorizontalAlignment="Right"
+                                                      VerticalAlignment="Bottom"
+                                                      Margin="4"
+                                                      IsChecked="{Binding IsKeep}"
+                                                      ToolTip.Tip="{Binding KeepStatusText}">
+                                            <PathIcon Data="{StaticResource IconCheckmark}"
+                                                      Width="11"
+                                                      Height="11" />
+                                        </ToggleButton>
                                     </Panel>
                                 </Border>
                             </DataTemplate>

@@ -135,7 +135,11 @@ public partial class MainWindow : Window
                 if (_observedViewModel is { IsPreviewOpen: false } && _previewedGroup is { } group)
                 {
                     // 全屏中可能已切换到其他组，返回列表时定位到最后查看的组
-                    ResultsList.ScrollIntoView(group);
+                    if (ResultsList.Items.Contains(group))
+                    {
+                        ResultsList.ScrollIntoView(group);
+                    }
+
                     _previewedGroup = null;
                 }
 
@@ -438,9 +442,24 @@ public partial class MainWindow : Window
 
     private void OnFilmstripItemTapped(object? sender, TappedEventArgs e)
     {
-        if (sender is Control { DataContext: DuplicateItemViewModel item })
+        if (sender is not Control { DataContext: DuplicateItemViewModel item } tile)
         {
-            _observedViewModel?.ComparePreviewItemCommand.Execute(item);
+            return;
+        }
+
+        // 缩略图上的勾选按钮自身已处理点击，避免触发对比切换
+        for (Visual? v = e.Source as Visual; v is not null; v = v.GetVisualParent())
+        {
+            if (ReferenceEquals(v, tile))
+            {
+                _observedViewModel?.ComparePreviewItemCommand.Execute(item);
+                return;
+            }
+
+            if (v is Button)
+            {
+                return;
+            }
         }
     }
 

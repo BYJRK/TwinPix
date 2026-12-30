@@ -78,14 +78,6 @@
             <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorCriticalBrush}" />
         </Style>
 
-        <Style Selector="Border.dup-card.recycle Border.thumb">
-            <Setter Property="Opacity" Value="0.45" />
-        </Style>
-
-        <Style Selector="Border.dup-card.recycle TextBlock.card-text">
-            <Setter Property="Opacity" Value="0.6" />
-        </Style>
-
         <Style Selector="Border.dup-group">
             <Setter Property="Background" Value="{DynamicResource LayerFillColorDefaultBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
@@ -120,10 +112,22 @@
             <Setter Property="Foreground" Value="White" />
         </Style>
 
+        <Style Selector="Button.thumb-zoom.thumb-danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+        </Style>
+
+        <Style Selector="Button.thumb-zoom.thumb-danger:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+            <Setter Property="Opacity" Value="0.85" />
+        </Style>
+
         <Style Selector="Border.film-item">
             <Setter Property="Background" Value="{DynamicResource SolidBackgroundFillColorSecondaryBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
-            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="BorderThickness" Value="2.5" />
+            <Setter Property="Padding" Value="1" />
             <Setter Property="CornerRadius" Value="6" />
         </Style>
 
@@ -132,15 +136,70 @@
         </Style>
 
         <Style Selector="Border.film-item.left">
-            <Setter Property="BorderBrush" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource TextFillColorPrimaryBrush}" />
         </Style>
 
         <Style Selector="Border.film-item.right">
             <Setter Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
         </Style>
 
-        <Style Selector="Border.film-item.recycle Image">
-            <Setter Property="Opacity" Value="0.45" />
+        <Style Selector="ToggleButton.film-keep">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="MinWidth" Value="0" />
+            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="11" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="Background" Value="#99000000" />
+            <Setter Property="BorderBrush" Value="#D8FFFFFF" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+
+        <Style Selector="ToggleButton.film-keep PathIcon">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+
+        <Style Selector="ToggleButton.film-keep:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#CC000000" />
+            <Setter Property="BorderBrush" Value="White" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+
+        <Style Selector="ToggleButton.film-keep:pointerover PathIcon">
+            <Setter Property="Opacity" Value="0.55" />
+        </Style>
+
+        <Style Selector="ToggleButton.film-keep:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#E6000000" />
+            <Setter Property="BorderBrush" Value="White" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+
+        <Style Selector="ToggleButton.film-keep:checked /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+            <Setter Property="BorderBrush" Value="#CCFFFFFF" />
+            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+        </Style>
+
+        <Style Selector="ToggleButton.film-keep:checked PathIcon">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+
+        <Style Selector="ToggleButton.film-keep:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+            <Setter Property="BorderBrush" Value="White" />
+            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+            <Setter Property="Opacity" Value="0.9" />
+        </Style>
+
+        <Style Selector="ToggleButton.film-keep:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorSuccessBrush}" />
+            <Setter Property="BorderBrush" Value="White" />
+            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+            <Setter Property="Opacity" Value="0.8" />
         </Style>
 
         <Style Selector="TextBlock.info-label">
@@ -179,6 +238,19 @@
             <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBrush}" />
             <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
             <Setter Property="Opacity" Value="0.8" />
+        </Style>
+
+        <Style Selector="Button.icon-danger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+        </Style>
+
+        <Style Selector="Button.icon-danger:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource SystemFillColorCriticalBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextOnAccentFillColorPrimaryBrush}" />
+            <Setter Property="Opacity" Value="0.85" />
         </Style>
 
         <Style Selector="ToggleButton.settings-toggle:checked /template/ ContentPresenter#PART_ContentPresenter">
