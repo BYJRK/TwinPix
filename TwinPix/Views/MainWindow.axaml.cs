@@ -28,6 +28,7 @@ public partial class MainWindow : Window
     };
 
     private readonly Dictionary<Control, DuplicateItemViewModel> _thumbnailHosts = [];
+    private readonly TaskbarProgressService _taskbarProgress = new();
 
     private MainViewModel? _observedViewModel;
     private DuplicateGroupViewModel? _previewedGroup;
@@ -79,12 +80,21 @@ public partial class MainWindow : Window
             _observedViewModel.PropertyChanged += OnViewModelPropertyChanged;
             _observedViewModel.SetRenderScaling(RenderScaling);
         }
+
+        UpdateTaskbarProgress();
     }
 
     protected override void OnOpened(EventArgs e)
     {
         base.OnOpened(e);
+        UpdateTaskbarProgress();
         _observedViewModel?.StartAutoUpdateCheckIfEnabled();
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        _taskbarProgress.Dispose();
+        base.OnClosed(e);
     }
 
     protected override void OnClosing(WindowClosingEventArgs e)
@@ -167,6 +177,57 @@ public partial class MainWindow : Window
                 }
 
                 break;
+
+            case nameof(MainViewModel.IsScanning):
+            case nameof(MainViewModel.IsProgressIndeterminate):
+            case nameof(MainViewModel.ScanProgressPercent):
+            case nameof(MainViewModel.IsRecycling):
+            case nameof(MainViewModel.IsDownloadingUpdate):
+            case nameof(MainViewModel.DownloadUpdateProgress):
+                UpdateTaskbarProgress();
+                break;
+        }
+    }
+
+    private void UpdateTaskbarProgress()
+    {
+        nint hwnd = TryGetPlatformHandle()?.Handle ?? 0;
+        if (hwnd == 0)
+        {
+            return;
+        }
+
+        if (_observedViewModel is not { } vm)
+        {
+            _taskbarProgress.Clear(hwnd);
+            return;
+        }
+
+        if (vm.IsScanning)
+        {
+            if (vm.IsProgressIndeterminate)
+            {
+                _taskbarProgress.SetIndeterminate(hwnd);
+            }
+            else
+            {
+                const ulong Scale = 1000;
+                ulong completed = (ulong)Math.Clamp(Math.Round(vm.ScanProgressPercent * 10.0), 0, Scale);
+                _taskbarProgress.SetValue(hwnd, completed, Scale);
+            }
+        }
+        else if (vm.IsRecycling)
+        {
+            _taskbarProgress.SetIndeterminate(hwnd);
+        }
+        else if (vm.IsDownloadingUpdate)
+        {
+            ulong completed = (ulong)Math.Clamp(vm.DownloadUpdateProgress, 0, 100);
+            _taskbarProgress.SetValue(hwnd, completed, 100);
+        }
+        else
+        {
+            _taskbarProgress.Clear(hwnd);
         }
     }
 
