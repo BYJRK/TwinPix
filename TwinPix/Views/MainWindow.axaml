@@ -514,6 +514,43 @@
                              IsIndeterminate="{Binding IsProgressIndeterminate}"
                              IsVisible="{Binding IsScanning}" />
 
+                <!-- 缺少识别模型时无法扫描，因此与扫描进度条共用一行 -->
+                <Border Grid.Row="2"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12,6"
+                        IsVisible="{Binding NeedsSimilarityModel}">
+                    <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="10">
+                        <PathIcon Data="{StaticResource IconInfo}"
+                                  Width="15"
+                                  Height="15"
+                                  Foreground="{DynamicResource AccentTextFillColorPrimaryBrush}"
+                                  VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding ModelStatusText}"
+                                   FontSize="12.5"
+                                   VerticalAlignment="Center" />
+                        <ProgressBar Grid.Column="2"
+                                     Minimum="0"
+                                     Maximum="100"
+                                     Height="4"
+                                     Value="{Binding ModelDownloadProgress}"
+                                     IsVisible="{Binding IsDownloadingModel}"
+                                     VerticalAlignment="Center" />
+                        <Panel Grid.Column="3">
+                            <Button Classes="accent"
+                                    Content="下载"
+                                    Command="{Binding DownloadModelCommand}"
+                                    IsVisible="{Binding !IsDownloadingModel}" />
+                            <Button Content="取消"
+                                    Command="{Binding DownloadModelCancelCommand}"
+                                    IsVisible="{Binding IsDownloadingModel}" />
+                        </Panel>
+                    </Grid>
+                </Border>
+
                 <!-- 4. 结果列表 -->
                 <Grid Grid.Row="3">
 

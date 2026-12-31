@@ -15,25 +15,9 @@
     <IlcInstructionSet Condition="'$(RuntimeIdentifier)' == 'win-x64' or '$(RuntimeIdentifier)' == 'linux-x64'">x86-64-v3</IlcInstructionSet>
   </PropertyGroup>
 
-  <!-- 相似照片模型（facebook/dinov2-small 的 8 位量化 ONNX 版本）不纳入 Git，构建时按固定版本下载并校验 -->
-  <PropertyGroup>
-    <SimilarityModelUrl>https://huggingface.co/onnx-community/dinov2-small/resolve/8b1f705a3a7f6f062f6bdd21986c1583d3ef105d/onnx/model_quantized.onnx</SimilarityModelUrl>
-    <SimilarityModelSha256>c179f8f7f592449c4c1bca4cd124a7538021428c5ffb89afde9503935b197efb</SimilarityModelSha256>
-    <SimilarityModelFolder>$(MSBuildProjectDirectory)\obj\models\</SimilarityModelFolder>
-    <SimilarityModelFile>$(SimilarityModelFolder)dinov2-small.onnx</SimilarityModelFile>
-  </PropertyGroup>
-
   <ItemGroup>
-    <None Include="$(SimilarityModelFile)" Link="models\dinov2-small.onnx" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="ThirdParty\DINOv2-LICENSE.txt" Link="models\DINOv2-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="ThirdParty\DINOv2-LICENSE.txt" Link="licenses\DINOv2-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
-
-  <Target Name="DownloadSimilarityModel" BeforeTargets="PrepareForBuild" Condition="!Exists('$(SimilarityModelFile)')">
-    <Message Importance="high" Text="正在下载相似照片模型…" />
-    <DownloadFile SourceUrl="$(SimilarityModelUrl)" DestinationFolder="$(SimilarityModelFolder)" DestinationFileName="dinov2-small.onnx.download" Retries="3" />
-    <VerifyFileHash File="$(SimilarityModelFile).download" Hash="$(SimilarityModelSha256)" />
-    <Move SourceFiles="$(SimilarityModelFile).download" DestinationFiles="$(SimilarityModelFile)" />
-  </Target>
 
   <!-- ONNX Runtime 会附带约 20 MB 仅供 C++ 链接使用的导入库 -->
   <Target Name="ExcludeImportLibrariesFromPublish" AfterTargets="ComputeResolvedFilesToPublishList">

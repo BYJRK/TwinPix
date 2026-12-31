@@ -1,9 +1,10 @@
-This directory contains dinov2-small.onnx, a DINOv2 ViT-S/14 image encoder by Meta AI.
+TwinPix can optionally download dinov2-small.onnx, a DINOv2 ViT-S/14 image encoder by Meta AI.
+The model is not included in the TwinPix packages.
 
 Original model: https://huggingface.co/facebook/dinov2-small
 Project:        https://github.com/facebookresearch/dinov2
 Modifications:  converted to ONNX and quantized to 8 bits by onnx-community
-                (https://huggingface.co/onnx-community/dinov2-small); redistributed unchanged.
+                (https://huggingface.co/onnx-community/dinov2-small); downloaded unchanged.
 
 Licensed under the Apache License, Version 2.0:
 

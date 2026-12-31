@@ -25,6 +25,9 @@ public sealed partial class MainViewModel : ObservableObject
     private const double BaseThumbnailWidth = 210;
     private const double BaseThumbnailHeight = 120;
 
+    private static readonly string ModelRequiredText =
+        $"查找相似照片需要先下载识别模型（{ImageFormatCatalog.FormatFileSize(SimilarityModelService.SizeBytes)}），仅需一次";
+
     private readonly HashCacheService _hashCache = new();
     private readonly DuplicateScannerService _scanner;
     private readonly UpdateService _updateService = new();
@@ -288,6 +291,8 @@ public sealed partial class MainViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsStrictPreset))]
     [NotifyPropertyChangedFor(nameof(IsNormalPreset))]
     [NotifyPropertyChangedFor(nameof(IsLoosePreset))]
+    [NotifyPropertyChangedFor(nameof(NeedsSimilarityModel))]
+    [NotifyCanExecuteChangedFor(nameof(RunScanCommand))]
     public partial AlgorithmOption SelectedAlgorithm { get; set; }
 
     [ObservableProperty]
@@ -767,7 +772,66 @@ public sealed partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(IsLoosePreset));
     }
 
-    private bool CanRunScan() => IsIdle && Sources.Count > 0;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(NeedsSimilarityModel))]
+    [NotifyCanExecuteChangedFor(nameof(RunScanCommand))]
+    public partial bool IsSimilarityModelInstalled { get; set; } = SimilarityModelService.IsInstalled;
+
+    [ObservableProperty]
+    public partial bool IsDownloadingModel { get; set; }
+
+    [ObservableProperty]
+    public partial int ModelDownloadProgress { get; set; }
+
+    [ObservableProperty]
+    public partial string ModelStatusText { get; set; } = ModelRequiredText;
+
+    /// <summary>
+    /// 当前算法依赖的模型尚未下载，下载完成前不能开始扫描。
+    /// </summary>
+    public bool NeedsSimilarityModel => SelectedAlgorithm.IsContentBased && !IsSimilarityModelInstalled;
+
+    [RelayCommand(IncludeCancelCommand = true)]
+    private async Task DownloadModelAsync(CancellationToken cancellationToken)
+    {
+        IsDownloadingModel = true;
+        ModelDownloadProgress = 0;
+        ModelStatusText = "正在下载识别模型…";
+
+        var progress = new Progress<int>(percent =>
+        {
+            if (IsDownloadingModel)
+            {
+                ModelDownloadProgress = percent;
+                ModelStatusText = $"正在下载识别模型… {percent}%";
+            }
+        });
+
+        try
+        {
+            await SimilarityModelService.DownloadAsync(progress, cancellationToken);
+            ModelStatusText = ModelRequiredText;
+            IsSimilarityModelInstalled = true;
+            if (IsIdle)
+            {
+                StatusMessage = "识别模型已就绪，可以开始查找相似照片";
+            }
+        }
+        catch when (cancellationToken.IsCancellationRequested)
+        {
+            ModelStatusText = ModelRequiredText;
+        }
+        catch
+        {
+            ModelStatusText = "识别模型下载失败，请检查网络后重试";
+        }
+        finally
+        {
+            IsDownloadingModel = false;
+        }
+    }
+
+    private bool CanRunScan() => IsIdle && Sources.Count > 0 && !NeedsSimilarityModel;
 
     [RelayCommand(CanExecute = nameof(CanRunScan))]
     private async Task RunScanAsync()
@@ -875,6 +939,8 @@ public sealed partial class MainViewModel : ObservableObject
             IsScanning = false;
             IsProgressIndeterminate = false;
             ScanProgressPercent = 100;
+            // 模型损坏时会在加载阶段被移除，需要重新提示下载
+            IsSimilarityModelInstalled = SimilarityModelService.IsInstalled;
             _ = RefreshHashCacheStatsAsync();
         }
     }

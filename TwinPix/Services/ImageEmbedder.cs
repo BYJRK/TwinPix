@@ -1,5 +1,4 @@
 using System;
-using System.IO;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using Microsoft.ML.OnnxRuntime;
@@ -15,7 +14,6 @@ public sealed class ImageEmbedder : IDisposable
     public const int InputLength = 3 * InputSize * InputSize;
     public const int Dimensions = 384;
 
-    private static readonly string ModelPath = Path.Combine(AppContext.BaseDirectory, "models", "dinov2-small.onnx");
     private static readonly long[] InputShape = [1, 3, InputSize, InputSize];
     private static readonly string[] InputNames = ["pixel_values"];
     private static readonly string[] OutputNames = ["last_hidden_state"];
@@ -31,7 +29,12 @@ public sealed class ImageEmbedder : IDisposable
 
             // 多核吞吐由外层并行调度，单张图片内部不再拆分线程
             using var options = new SessionOptions { IntraOpNumThreads = 1, InterOpNumThreads = 1 };
-            _session = new InferenceSession(ModelPath, options);
+            _session = new InferenceSession(SimilarityModelService.ModelPath, options);
+        }
+        catch (OnnxRuntimeException ex)
+        {
+            SimilarityModelService.Remove();
+            throw new InvalidOperationException("识别模型已损坏，请重新下载", ex);
         }
         catch (Exception ex)
         {
