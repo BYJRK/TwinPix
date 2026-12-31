@@ -6,6 +6,11 @@
 
 Whether an image was converted to another format, compressed or resized, or captured across burst shots, TwinPix finds matching photos in seconds, lets you inspect them side by side, and safely moves unwanted copies to the system Recycle Bin.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/results-dark.webp">
+  <img src="docs/images/results-light.webp" alt="TwinPix results: copies of the same image in different formats and sizes grouped together, with the recommended one to keep">
+</picture>
+
 ## Why TwinPix
 
 - **100+ Image Formats Out of the Box**: Natively reads JPG, PNG, WebP, AVIF, JXL, HEIC, GIF, TIFF, PSD, and common camera RAW files with no pre-conversion required.
@@ -19,6 +24,24 @@ Whether an image was converted to another format, compressed or resized, or capt
   - Cull burst shots quickly: pick any shot from the filmstrip, press `1` / `2` to keep only the left / right one, and use `↑` / `↓` to move between groups. Resize list thumbnails from 50% to 250% with the zoom buttons or `Ctrl` + mouse wheel.
 - **Safe by Default**: Every removed image—whether from a single group or a bulk cleanup—is **moved to the system Recycle Bin**, never permanently deleted.
 - **Polished Experience & Auto-Updates**: Supports Light, Dark, and System themes, remembers your preferences, and includes one-click delta updates in the installed version.
+
+## Screenshots
+
+**Find similar shots**: Burst shots and photos of the same scene are grouped together, even across portrait and landscape framing.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/similar-dark.webp">
+  <img src="docs/images/similar-light.webp" alt="Photos of the same scene grouped by content, with the scan settings expanded">
+</picture>
+
+**Compare side by side**: Zoom both photos in sync and work through the group from the filmstrip.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/compare-dark.webp">
+  <img src="docs/images/compare-light.webp" alt="Two photos compared side by side in full screen, with the rest of the group in a filmstrip below">
+</picture>
+
+<sub>The interface is currently available in Simplified Chinese only. Sample photos from Unsplash.</sub>
 
 ## Download & Install
 

@@ -6,6 +6,11 @@
 
 无论是同一张图转成了不同格式、被压缩缩放过，还是相册里留下的连拍近似照片，TwinPix 都能帮你快速找出来、直观并排对比，并将多余副本安全移至系统回收站。
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/results-dark.webp">
+  <img src="docs/images/results-light.webp" alt="TwinPix 查重结果：同一张图的不同格式与尺寸归为一组，并标出推荐保留项">
+</picture>
+
 ## 为什么选择 TwinPix
 
 - **百余种图片格式直接扫**：原生支持 JPG、PNG、WebP、AVIF、JXL、HEIC、GIF、TIFF、PSD 及常见相机 RAW，无需提前转码。
@@ -19,6 +24,24 @@
   - 快速筛选连拍废片：在缩略图条中任选一张对比，按 `1` / `2` 只保留左图 / 右图，按 `↑` / `↓` 切换组；列表缩略图可用放大镜按钮或 `Ctrl` + 滚轮在 50%～250% 之间缩放。
 - **绝不永久误删**：无论是单组清理还是全局批量清理，所有筛除的图片一律**移至系统回收站**，随时可以找回。
 - **原生体验与自动更新**：适配浅色、深色及跟随系统主题，记住你的常用设置；安装版支持一键检测并增量更新到最新版本。
+
+## 界面预览
+
+**查找相似照片**：连拍与同一场景的照片归为一组，横竖构图不同也能识别。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/similar-dark.webp">
+  <img src="docs/images/similar-light.webp" alt="按画面内容将同一场景的照片归为一组，上方为展开的检查参数">
+</picture>
+
+**并排对比**：左右同步缩放，在缩略图条中逐张比较并挑选。
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/compare-dark.webp">
+  <img src="docs/images/compare-light.webp" alt="全屏并排对比两张照片，底部为同组图片的缩略图条">
+</picture>
+
+<sub>示例照片来自 Unsplash。</sub>
 
 ## 下载与安装
 
